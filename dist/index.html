@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#191a2c"><title>Folio · Bundle converter</title><link rel="icon" href="./assets/mark.svg"><link rel="stylesheet" href="./style.css"></head>
+<body><div class="layout">
+<aside class="sidebar"><a class="brand" href="#converter"><img src="./assets/mark.svg" alt="">Folio</a>
+<div class="nav-label">Workspace</div><nav aria-label="Workspace"><button class="nav active" data-view="converter"><i data-icon="convert"></i><span>Converter</span></button><button class="nav" data-view="history"><i data-icon="history"></i><span>Session history</span></button></nav>
+<div class="rail-bottom"><button class="nav" data-guide><i data-icon="book"></i><span>Conversion guide</span></button><div class="workspace-id"><span class="avatar"><i data-icon="briefcase"></i></span><div>Personal workspace<small>Private session</small></div></div></div></aside>
+<div class="workspace"><header><div class="crumb"><i data-icon="panel"></i><span>Workspace</span><b>/</b><strong id="crumb">Converter</strong></div><span class="local"><i data-icon="shield"></i>Local processing</span></header>
+<main><div id="converter"><div class="intro"><div class="eyebrow"><span></span>Document workspace</div><h1>Bundle converter</h1><p>Turn multilingual case bundles into structured, AI-ready Markdown.</p></div>
+<div class="grid"><div class="maincol"><section class="card source"><div class="cardhead"><span class="iconbox"><i data-icon="files"></i></span><div><h2>Source document</h2><p>Import a PDF to start your conversion.</p></div></div>
+<input type="file" id="file" accept=".pdf,application/pdf" hidden>
+<div class="drop" id="drop"><div class="file-art" aria-hidden="true"><b class="backdoc"></b><b class="paper"></b><b class="frontdoc"><span>PDF</span><em></em><em></em></b><strong>↑</strong></div><h3>Drop your PDF here</h3><p>or browse a file from your device</p><button class="primary" id="browse"><i data-icon="upload"></i>Choose PDF</button></div>
+<div id="selection" hidden></div>
+<div class="supported"><span><i data-icon="type"></i>Text</span><span><i data-icon="scan"></i>Scans</span><span><i data-icon="chart"></i>Charts</span><span><i data-icon="image"></i>Photos</span></div></section>
+<section class="sample"><div class="sampleicon"><i data-icon="bookopen"></i></div><div><h3>Try a sample bundle</h3><p>Explore a mixed-language case file.</p></div><button id="sample">Load sample</button></section>
+</div><section class="card settings"><div class="settingshead"><i data-icon="sliders"></i><h2>Conversion settings</h2></div>
+<div class="setting"><label for="mode">Extraction mode</label><div class="selectbox"><select id="mode"><option value="auto">Smart extraction</option><option value="ocr">Full-page OCR</option><option value="native">Embedded text only</option></select></div><small id="modehelp">Use embedded text and OCR for scans.</small></div>
+<div class="setting"><label>OCR languages</label><button class="langbtn" id="languages"><i data-icon="lang"></i><span id="langvalue"></span><i data-icon="down"></i></button><small>Select all languages in your scans.</small></div>
+<div class="switchrow"><div><b>Visual references</b><small>Include page images in ZIP</small></div><button class="switch" id="visual" role="switch" aria-checked="true" aria-label="Visual references"></button></div>
+<div class="output"><span>Output format</span><b><i data-icon="code"></i>Markdown <em>.md</em></b></div></section></div>
+<section id="review" class="card review" hidden></section>
+<div class="privacy"><i data-icon="lock"></i>Files stay on your device throughout conversion.</div></div>
+<div id="history" hidden><div class="intro"><div class="eyebrow"><span></span>Document workspace</div><h1>Session history</h1><p>Reopen conversions from this tab. Closing or refreshing the tab clears this list.</p></div><section id="records" class="card"></section></div>
+<div id="alert" role="alert" hidden></div><div id="live" class="sr" aria-live="polite"></div></main></div></div>
+<dialog id="dialog"><div class="dialoghead"><h2 id="dialogtitle"></h2><button class="iconbtn" id="close" aria-label="Close dialog"><i data-icon="x"></i></button></div><div id="dialogbody"></div></dialog>
+<script src="./vendor/fflate.js"></script><script src="./vendor/ocr/tesseract.min.js"></script><script type="module" src="./app.js"></script></body></html>
