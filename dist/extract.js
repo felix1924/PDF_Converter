@@ -1,4 +1,5 @@
 import * as pdfjs from './vendor/pdf/pdf.min.mjs';
+import {draftBinding,reviewIndex} from './working-draft.js';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf/pdf.worker.min.mjs',import.meta.url).href;
 const base=new URL('.',import.meta.url).href;
 export function openPDF(data){
@@ -36,14 +37,25 @@ export function nativeText(items){
   return text.replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
 }
 const rasterOps=new Set(['paintImageXObject','paintInlineImageXObject','paintImageXObjectRepeat','paintInlineImageXObjectGroup','paintImageMaskXObject','paintImageMaskXObjectRepeat','paintImageMaskXObjectGroup'].map(k=>pdfjs.OPS[k]));
+function garbageRatio(s){
+  const c=s.replace(/\s+/g,'');
+  if(!c)return 0;
+  const weird=(c.match(/[\uFFFD\ue000-\uf8ff~`^|\\]/g)||[]).length;
+  return weird/c.length;
+}
 export async function extractPage(page,config,getWorker){
-  let raw='',image=false,contentFailed=false;
-  if(config.mode!=='ocr'){
-    try{raw=nativeText((await page.getTextContent({disableNormalization:true})).items)}catch{contentFailed=true}
-    if(config.mode==='auto'){const ops=await page.getOperatorList();image=ops.fnArray.some(op=>rasterOps.has(op))}
+  let raw='',image=false,hasInvisibleText=false,contentFailed=false;
+  try{raw=nativeText((await page.getTextContent({disableNormalization:true})).items)}catch{contentFailed=true}
+  if(config.mode==='auto'){
+    const ops=await page.getOperatorList();
+    image=ops.fnArray.some(op=>rasterOps.has(op));
+    for(let i=0;i<ops.fnArray.length;i++){
+      if(ops.fnArray[i]===pdfjs.OPS.setTextRenderingMode && ops.argsArray[i]?.[0]===3){hasInvisibleText=true;break}
+    }
   }
   const sparse=raw.replace(/\s/g,'').length<18;
-  const bad=raw.includes('\uFFFD')||/[\ue000-\uf8ff]/u.test(raw);
+  const bad=raw.includes('\uFFFD')||/[\ue000-\uf8ff]/u.test(raw)||garbageRatio(raw)>0.03;
+  const defectivePreOCR=image&&(hasInvisibleText||bad);
   const ocr=config.mode==='ocr'||(config.mode==='auto'&&(sparse||bad||image||contentFailed));
   let body=raw,method='Embedded text',note='';
   if(ocr){
@@ -53,14 +65,29 @@ export async function extractPage(page,config,getWorker){
       const {data}=await worker.recognize(canvas,{}, {text:true});
       const recognized=data.text.trim();
       method='OCR';
-      if(raw && config.mode==='auto'){
+      if(raw && config.mode==='auto' && !defectivePreOCR){
         const norm=s=>s.normalize('NFKC').toLowerCase().replace(/[\s\p{P}]/gu,'');
         const original=norm(raw);
         const extra=recognized.split(/\n+/).filter(s=>norm(s)&&!original.includes(norm(s))).join('\n');
         body=raw+(extra?'\n\n### OCR supplement (verify against source)\n\n'+extra:'');
         method='Embedded text + OCR';
-      } else body=recognized;
+      } else {
+        body=recognized;
+        if(defectivePreOCR && recognized)method='OCR (replaced hidden text layer)';
+      }
       note=recognized?'OCR transcription requires review'+(Number.isFinite(data.confidence)?' · engine confidence '+Math.round(data.confidence)+'%':'')+'.':'OCR found no readable text. Check the source image.';
+      if(!recognized && raw && !defectivePreOCR){
+        method='Embedded text (OCR empty)';
+        body=raw;
+      }
+      if(recognized && raw && !defectivePreOCR){
+        const amounts=s=>s.match(/(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}(?![\d.,]\d)/g)||[];
+        const visible=new Set(amounts(recognized));
+        const missing=[...new Set(amounts(raw))].filter(value=>!visible.has(value));
+        if(missing.length){
+          note+=' Check amounts against the original. The PDF text layer contains values missing from OCR, including '+missing.slice(0,4).join(' / ')+'.';
+        }
+      }
     }finally{canvas.width=canvas.height=0}
   }
   if(!body)note='No text extracted. Inspect the original page and add a transcription or description.';
@@ -71,7 +98,12 @@ export function imageName(num){return 'pages/page-'+String(num).padStart(4,'0')+
 export function markdown(record,withImages){
   const sections=record.pages.map((p,i)=>{
     const heading='## PDF page '+(i+1)+(p.label&&p.label!==String(i+1)?' · '+p.label:'');
-    return [heading,'Extraction: '+p.method+' · '+(p.checked?'Reviewed':'Unreviewed'),p.note&&!p.checked?'> '+p.note:'',p.body||'[No transcribed text]',withImages?'![Source image, PDF page '+(i+1)+']('+imageName(i+1)+')':''].filter(Boolean).join('\n\n');
+    const original=record.boundDraft?'<a id="pdf-'+(i+1)+'"></a> '+(p.originalLink||''):'';
+    const section=[heading,'Extraction: '+p.method+' · '+(p.checked?'Reviewed':'Unreviewed'),p.note&&(!p.checked||record.boundDraft)?'> '+p.note:'',original,p.body||'[No transcribed text]',withImages?'![Source image, PDF page '+(i+1)+']('+imageName(i+1)+')':''].filter(Boolean).join('\n\n');
+    return record.boundDraft?'<!-- folio-page -->\n'+section:section;
   });
-  return '# '+record.name+'\n\nSource: '+record.name+'  \nPDF pages: '+record.pages.length+'\n\n'+sections.join('\n\n---\n\n')+'\n';
+  const binding=record.boundDraft?draftBinding(record)+'\n\n':'';
+  const end=record.boundDraft?'\n<!-- folio-pages-end -->\n\n'+reviewIndex(record.pages)+'\n':'\n';
+  const queue=record.boundDraft?'\n\n[覆核提示頁索引](#review-index)':'';
+  return '# '+record.name+'\n\n'+binding+'Source: '+record.name+'  \nPDF pages: '+record.pages.length+queue+'\n\n'+sections.join('\n\n---\n\n')+end;
 }

@@ -1,18 +1,99 @@
 import {icons,icon} from './icons.js';
 import {openPDF,renderPage,extractPage,imageName,markdown} from './extract.js';
+import {readWorkingDraft} from './working-draft.js';
 icons();
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const langs={eng:'English',chi_tra:'Chinese (Traditional)',chi_sim:'Chinese (Simplified)',ara:'Arabic',fra:'French',deu:'German',hin:'Hindi',ita:'Italian',jpn:'Japanese',kor:'Korean',por:'Portuguese',rus:'Russian',spa:'Spanish'};
 let choices=['eng','chi_tra'],record=null,index=0,busy=false,previewVersion=0,previewURL=null;
+let backendBase=null,backendInfo=null,activeJob=null,pollTimer=null,savedOutputDir='';
 const records=[];
 function languageText(){$('#langvalue').textContent=choices.length===1?langs[choices[0]]:choices.length+' languages selected'}
 languageText();
+function isLocalGpuMode(){return backendBase && $('#engine').value!=='browser'}
+const modeNames={vlm:'High Accuracy AI',hybrid:'Balanced',fast:'Fast Draft',browser:'Basic Offline'};
+function syncOutputDirUI(){
+  const lbl=$('#outdirlabel'),rst=$('#resetoutdir');
+  if(!lbl)return;
+  if(savedOutputDir){lbl.textContent=savedOutputDir;lbl.title=savedOutputDir;rst.hidden=false}
+  else{lbl.textContent='Folio default folder';lbl.title=backendInfo?.default_output_dir||'Folio default folder';rst.hidden=true}
+}
+function syncEngineUI(){
+  const gpu=isLocalGpuMode();
+  $('#browserModeWrap').hidden=gpu;
+  $('#browserLangWrap').hidden=gpu;
+  $('#visualWrap').hidden=gpu;
+  $('#pdfExportWrap').hidden=!gpu;
+  if($('#outputDirWrap'))$('#outputDirWrap').hidden=!backendBase;
+  $('#gpuAdvanced').hidden=!backendBase;
+  syncOutputDirUI();
+  const wantPdf=gpu && $('#exportpdf').getAttribute('aria-checked')==='true';
+  $('#outputlabel').innerHTML=gpu?(wantPdf?'<i data-icon="code"></i>PDF + Markdown <em>.pdf .md</em>':'<i data-icon="code"></i>Markdown <em>.md</em>'):'<i data-icon="code"></i>Markdown <em>.md</em>';
+  icons();
+  const v=$('#engine').value;
+  const hw=backendInfo?.hardware||backendInfo?.gpu;
+  const hwNote=hw?.advisory?` (${hw.advisory})`:'';
+  $('#enginehelp').textContent={
+    vlm:'Best accuracy for bilingual legal bundles and tables. Runs privately on your PC.'+hwNote,
+    hybrid:'Faster pass that automatically upgrades tricky pages to High Accuracy AI.'+hwNote,
+    fast:'Quickest local option when you mainly need a Searchable PDF fast.'+hwNote,
+    browser:backendBase?'Runs in your browser without using your graphics card.':'Runs in your browser. Double-click start_folio_gpu.bat for High Accuracy AI.'
+  }[v]||'';
+}
+async function detectBackend(){
+  const candidates=[location.origin,'http://127.0.0.1:8765'];
+  for(const base of candidates){
+    try{
+      const r=await fetch(base+'/api/health',{signal:AbortSignal.timeout(1500)});
+      if(!r.ok)continue;
+      const info=await r.json();
+      if(info?.ok && info.service==='folio-local-gpu'){
+        backendBase=base;backendInfo=info;
+        savedOutputDir=info.saved_output_dir||'';
+        const g=info.hardware||info.gpu||{};
+        const vramGb=g.vram_total_mb?` · ${Math.round(g.vram_total_mb/1024)} GB`:'';
+        const label=g.cuda_available?`Local AI Ready · ${(g.gpu_name||'NVIDIA').replace('NVIDIA GeForce ','')}${vramGb}`:'Local PC · CPU Mode';
+        $('#enginebadge span').textContent=label;
+        const rec=g.recommended_mode||'vlm';
+        const vlmTag=g.vlm_supported?'':' (May be slow on this PC)';
+        $('#engine').innerHTML=
+          `<option value="vlm">High Accuracy AI${rec==='vlm'?' (Recommended)':vlmTag}</option>`+
+          `<option value="hybrid">Balanced — Fast + Auto High Accuracy${rec==='hybrid'?' (Recommended)':''}</option>`+
+          `<option value="fast">Fast Draft — Quick Searchable PDF${rec==='fast'?' (Recommended)':''}</option>`+
+          '<option value="browser">Basic Offline Mode (No GPU Required)</option>';
+        $('#engine').value=rec;
+        syncEngineUI();
+        return;
+      }
+    }catch{}
+  }
+  syncEngineUI();
+}
+$('#engine').onchange=syncEngineUI;
+$('#exportpdf').onclick=e=>{const b=e.currentTarget;b.setAttribute('aria-checked',b.getAttribute('aria-checked')!=='true');syncEngineUI()};
+if($('#pickoutdir'))$('#pickoutdir').onclick=async()=>{
+  if(!backendBase||busy)return;
+  const b=$('#pickoutdir');b.disabled=true;b.textContent='Opening picker…';report('');
+  try{
+    const r=await fetch(backendBase+'/api/pick-folder',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({initial_dir:savedOutputDir})});
+    const d=await r.json();
+    if(!r.ok)throw Error(d.error||'Could not pick folder');
+    if(!d.cancelled){savedOutputDir=d.output_dir||'';syncOutputDirUI();status('Output folder updated.')}
+  }catch(e){report(e.message)}finally{b.disabled=false;b.textContent='Choose folder…'}
+};
+if($('#resetoutdir'))$('#resetoutdir').onclick=async()=>{
+  if(!backendBase||busy)return;
+  try{
+    const r=await fetch(backendBase+'/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({output_dir:''})});
+    if(r.ok){savedOutputDir='';syncOutputDirUI();status('Reset to Folio default folder.')}
+  }catch(e){report(e.message)}
+};
+detectBackend();
 function report(s){$('#alert').textContent=s;$('#alert').hidden=!s}
 function status(s){$('#live').textContent=s}
 function lock(on){
   busy=on;
-  for(const el of document.querySelectorAll('#mode,#languages,#visual,#browse,#sample,[data-view],#file,#selection button,#review button,#review select,#review textarea'))el.disabled=on;
+  for(const el of document.querySelectorAll('#engine,#mode,#languages,#visual,#exportpdf,#pickoutdir,#resetoutdir,#browse,#sample,#runlocalpath,#extractlocalpath,#splitlocalpath,[data-view],#file,#selection button,#review button,#review select,#review textarea'))el.disabled=on;
   if(!on)$('#languages').disabled=$('#mode').value==='native';
 }
 function modal(title,html){$('#dialogtitle').textContent=title;$('#dialogbody').innerHTML=html;$('#dialog').showModal()}
@@ -24,7 +105,7 @@ $('#languages').onclick=()=>{
   $('.langlist').onchange=valid;
   $('#applylangs').onclick=()=>{choices=Array.from(document.querySelectorAll('.langlist input:checked'),c=>c.value);languageText();$('#dialog').close()};
 };
-document.querySelectorAll('[data-guide]').forEach(b=>{b.setAttribute('aria-label','Conversion guide');b.onclick=()=>modal('Conversion guide','<div class="guide"><h3>1. Choose your languages</h3><p>Embedded text extraction works across scripts without language selection. For scans, select each language you expect. The default OCR pair is English and Traditional Chinese.</p><h3>2. Choose an extraction mode</h3><p>Smart extraction retains the text layer and checks raster pages for additional text. Full-page OCR reads the visible page, including flattened documents. Embedded text only skips scans.</p><h3>3. Check the evidence</h3><p>Compare each page with its editable Markdown. Verify names, numbers, reading order, and table structure. Add a description for charts or photographs when a text-only model needs their meaning.</p><h3>4. Export your bundle</h3><p>Download Markdown for text, or choose ZIP with visual references enabled for Markdown and linked page images. Use the PDF page headings for citations. Files and edits are held in this tab until it closes or reloads.</p></div>')});
+document.querySelectorAll('[data-guide]').forEach(b=>{b.setAttribute('aria-label','Conversion guide');b.onclick=()=>modal('Quick guide (no tech background needed)','<div class="guide"><h3>1. Recommended workflow for large bundles</h3><p>Use <b>High Accuracy AI</b> to turn your bundle into a <b>Searchable PDF</b> (for Ctrl+F in Acrobat) and an AI-ready <b>Markdown (.md)</b> index. When you find the key contentious pages, use <b>Extract .pdf for Gemini</b> or <b>Split by PDF Bookmarks</b> to pull out crisp original pages for deep reading.</p><h3>2. Pausing and resuming anytime</h3><p>Every finished page is saved automatically on your PC. Click <b>Pause &amp; save progress</b> whenever you want to stop. Later—even after closing the browser or restarting your PC—open <b>Session history</b> and click <b>Resume</b>.</p><h3>3. What "Pages to check" means</h3><p>Pages to check are <b>not failures</b>. Folio automatically highlights pages with possible number/percentage quirks, Simplified Chinese characters, drawings/blank scans, or pages auto-recovered after the 120-second limit. Click <b>Pages to check</b> anytime to see the exact breakdown.</p><h3>4. Where your files are saved</h3><p>Use <b>Choose folder…</b> in Conversion settings to save finished Searchable PDF, Markdown, and split PDFs directly into your case folder (temporary progress checkpoints stay hidden inside Folio). Click <b>Open output folder</b> anytime to jump straight there in File Explorer.</p></div>')});
 $('#mode').onchange=()=>{const m=$('#mode').value;$('#modehelp').textContent={auto:'Use embedded text and OCR for scans.',ocr:'Read the rendered image of every page.',native:'Read only the existing PDF text layer.'}[m];$('#languages').disabled=m==='native'};
 $('#visual').onclick=e=>{const b=e.currentTarget;b.setAttribute('aria-checked',b.getAttribute('aria-checked')!=='true')};
 function navigate(view){
@@ -35,9 +116,41 @@ function navigate(view){
 }
 document.querySelectorAll('[data-view]').forEach(b=>{b.setAttribute('aria-label',b.textContent.trim());b.onclick=()=>navigate(b.dataset.view)});
 $('.brand').onclick=()=>navigate('converter');
-function historyView(){
-  $('#records').innerHTML=records.length?records.map((r,i)=>'<div class="record">'+icon('files')+'<div><b>'+esc(r.name)+'</b><small>'+r.pages.length+' pages · '+r.pages.filter(p=>p.checked).length+' reviewed</small></div><button data-open="'+i+'">Open</button></div>').join(''):'<div class="empty"><h3>No conversions yet</h3><p>Converted documents will appear here during this session.</p></div>';
+async function historyView(){
+  let html='';
+  if(backendBase){
+    try{
+      const r=await fetch(backendBase+'/api/jobs');
+      if(r.ok){
+        const {jobs}=await r.json();
+        if(jobs?.length){
+          html+='<div class="savedhead">Saved conversions on this PC (safe across restarts)</div>'+jobs.map(j=>{
+            const incomplete=j.total_target&&j.completed<j.total_target;
+            const badge=j.status==='running'?'IN PROGRESS':(incomplete?'PAUSED':'COMPLETED');
+            return `<div class="record">${icon('files')}<div><b>${esc(j.filename)}</b><small>${badge} · ${j.completed}/${j.total_target||'—'} pages · ${esc(modeNames[j.mode]||j.mode)} · ${j.warnings_count} to check</small></div><div class="row">`+
+            (j.status!=='running'&&(j.status!=='completed'||incomplete)?`<button class="primary" data-gpuresume="${esc(j.job_id)}">Resume</button>`:'')+
+            (j.has_pdf?`<a style="text-decoration:none;padding:9px 12px;border-radius:8px;font-size:.84rem;font-weight:600;border:1px solid var(--line);background:#fff;color:#373646" href="${backendBase}/api/jobs/${esc(j.job_id)}/download/pdf">PDF</a>`:'')+
+            (j.has_md?`<a style="text-decoration:none;padding:9px 12px;border-radius:8px;font-size:.84rem;font-weight:600;border:1px solid var(--line);background:#fff;color:#373646" href="${backendBase}/api/jobs/${esc(j.job_id)}/download/md">MD</a>`:'')+
+            `<button data-gpuinspect="${esc(j.job_id)}">Open tools</button></div></div>`;
+          }).join('');
+        }
+      }
+    }catch{}
+  }
+  if(records.length){
+    html+='<div class="savedhead">Browser tab session</div>'+records.map((r,i)=>'<div class="record">'+icon('files')+'<div><b>'+esc(r.name)+'</b><small>'+r.pages.length+' pages · '+r.pages.filter(p=>p.checked).length+' reviewed</small></div><button data-open="'+i+'">Open</button></div>').join('');
+  }
+  $('#records').innerHTML=html||'<div class="empty"><h3>No conversions yet</h3><p>Converted documents and saved local GPU checkpoints will appear here.</p></div>';
   document.querySelectorAll('[data-open]').forEach(b=>b.onclick=async()=>{const next=records[Number(b.dataset.open)];if(record&&!records.includes(record))await record.pdf.destroy();record=next;index=0;navigate('converter');selection();review()});
+  document.querySelectorAll('[data-gpuresume]').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.gpuresume;navigate('converter');lock(true);
+    try{const r=await fetch(backendBase+'/api/jobs/'+id+'/resume',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:$('#engine').value})});if(r.ok){activeJob=await r.json();pollGpuJob(activeJob.job_id)}else lock(false)}catch(e){lock(false);report(e.message)}
+  });
+  document.querySelectorAll('[data-gpuinspect]').forEach(b=>b.onclick=async()=>{
+    const id=b.dataset.gpuinspect;navigate('converter');
+    const r=await fetch(backendBase+'/api/jobs/'+id);
+    if(r.ok){activeJob=await r.json();renderGpuJob(activeJob)}
+  });
 }
 function clearPreview(){previewVersion++;if(previewURL)URL.revokeObjectURL(previewURL);previewURL=null;$('#review').hidden=true;$('#review').innerHTML=''}
 function selection(){
@@ -45,7 +158,24 @@ function selection(){
   if(!record){d.innerHTML='';return}
   d.innerHTML='<div class="selected"><span class="iconbox">'+icon('files')+'</span><div><h3>'+esc(record.name)+'</h3><p>'+record.pdf.numPages+' PDF pages · '+(record.size/1024/1024<1?Math.ceil(record.size/1024)+' KB':(record.size/1024/1024).toFixed(1)+' MB')+'</p></div><div class="row"><button class="primary" id="convert">'+(record.pages.length?'Convert again':'Convert to Markdown')+'</button><button id="change">Choose another PDF</button></div><div id="progress" hidden><p id="progressText" role="status"></p><progress id="bar" max="100" value="0"></progress></div></div>';
   $('#convert').onclick=convert;$('#change').onclick=()=>$('#file').click();
+  const openDraft=document.createElement('button');
+  openDraft.textContent='Open working draft';
+  $('#change').before(openDraft);
+  openDraft.onclick=()=>$('#draftfile').click();
 }
+$('#draftfile').onchange=async event=>{
+  const file=event.target.files[0];
+  event.target.value='';
+  if(!file||!record||busy)return;
+  lock(true);report('');
+  try{
+    const labels=await record.pdf.getPageLabels();
+    const pages=readWorkingDraft(await file.text(),record,labels);
+    record={...record,pages,boundDraft:true};records.unshift(record);
+    index=0;selection();review();status('Working draft opened.');
+    $('#review').scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(error){report(error.message)}finally{lock(false)}
+};
 $('#browse').onclick=()=>$('#file').click();
 $('#file').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(f)await loadFile(f)};
 const drop=$('#drop');drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};drop.ondragleave=()=>drop.classList.remove('drag');drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');if(e.dataTransfer.files.length!==1)return report('Choose one PDF at a time.');loadFile(e.dataTransfer.files[0])};
@@ -62,10 +192,245 @@ async function loadFile(f){
     };
     const pdf=await task.promise;
     if(record&&!records.includes(record))await record.pdf.destroy();
-    record={pdf,name:f.name,size:f.size,pages:[]};index=0;clearPreview();selection();status('PDF ready for conversion.');
+    record={pdf,file:f,name:f.name,size:f.size,pages:[]};index=0;clearPreview();selection();status('PDF ready for conversion.');
   }catch(e){report('Could not open this PDF. '+e.message);if(task)await task.destroy().catch(()=>{})}finally{lock(false)}
 }
+function fmtTime(sec){if(!sec||sec<0)return '—';const h=Math.floor(sec/3600),m=Math.floor((sec%3600)/60),s=Math.round(sec%60);if(h)return `${h}h ${m}m`;return m?`${m}m ${s}s`:`${s}s`}
+function ensureGpuPanel(){
+  let p=$('#gpupanel');
+  if(!p){p=document.createElement('section');p.id='gpupanel';p.className='card gpupanel';$('#review').before(p)}
+  p.hidden=false;return p;
+}
+function renderGpuJob(job){
+  const p=ensureGpuPanel();
+  const pct=job.total_target?Math.round(100*job.completed/job.total_target):0;
+  const running=job.status==='queued'||job.status==='running'||job.status==='exporting';
+  const incomplete=job.total_target&&job.completed<job.total_target;
+  const statusLabel=running?'Converting':(incomplete?'Paused':'Completed');
+  const title=`${statusLabel}: ${esc(job.filename)}`;
+  const phaseText={
+    queued:'Preparing local AI…',starting:'Checking saved progress & waking up AI…',
+    processing:`Overall progress: ${job.completed} of ${job.total_target} pages done (${pct}%)`,
+    page_done:`Overall progress: ${job.completed} of ${job.total_target} pages done (${pct}%)`,
+    exporting_md:'Writing AI-ready Markdown (.md)…',exporting_pdf:'Building Searchable PDF (.pdf)…',
+    completed:'All pages complete. Your Searchable PDF and Markdown are ready.',
+    cancelled:`Paused at ${job.completed} of ${job.total_target} pages. All finished pages are safely saved.`,
+    failed:'Stopped with error: '+esc(job.error||'Unknown error')
+  }[job.phase]||esc(job.phase);
+
+  // Per-page live step card while converting
+  let pageCard='';
+  if(running&&job.current_page){
+    const elapsedPage=job.page_started_at?Math.max(0,Math.round(Date.now()/1000-job.page_started_at)):0;
+    const limit=Math.round(job.page_timeout_s||120);
+    const pagePct=Math.min(100,Math.round(100*elapsedPage/Math.max(1,limit)));
+    const stepTxt=job.page_step_label||`Reading PDF page ${job.current_page}…`;
+    pageCard=`<div class="pagestatus"><div class="pagestatushead"><span>Current page: <b>PDF ${job.current_page}</b>${job.pdf_label?' (bundle '+esc(job.pdf_label)+')':''}</span><span>This page: <b>${elapsedPage}s</b> / ${limit}s limit</span></div><small>${esc(stepTxt)}</small><progress max="100" value="${pagePct}"></progress></div>`;
+  }
+
+  // Recent completed pages mini-feed
+  let feedHtml='';
+  if(job.recent_pages?.length){
+    const items=job.recent_pages.slice(-5).reverse().map(it=>{
+      const tag=it.warnings?`To check (${it.warnings})`:'OK';
+      const detail=it.engine==='paddle_fast_routed'&&job.mode==='vlm'?'Auto-recovered via Fast mode':(it.engine==='native_pymupdf'?'Clean digital text':tag);
+      return `<div class="recentrow"><span>PDF ${it.pdf_page}${it.pdf_label?' ('+esc(it.pdf_label)+')':''} — ${esc(detail)}</span><span><b>${it.wall_s}s</b></span></div>`;
+    }).join('');
+    feedHtml=`<div class="recentfeed"><b style="color:#4e495a">Latest finished pages</b>${items}</div>`;
+  }
+
+  p.innerHTML=`<div class="cardhead"><span class="iconbox">${icon('files')}</span><div><h2>${title}</h2><p>${phaseText}</p></div></div>`+
+    `<progress max="100" value="${pct}"></progress>`+
+    `<div class="gpustats"><span title="Conversion quality mode">Quality: <b>${esc(modeNames[job.mode]||job.mode)}</b></span><span>Pages: <b>${job.completed}/${job.total_target||'—'}</b></span><span title="Real wall-clock average including slow pages and auto-recoveries">Real pace: <b>${job.avg_page_s?job.avg_page_s.toFixed(1)+'s/page':'Calculating…'}</b></span><span title="Estimated remaining time based on real pace">Est. left: <b>${running?fmtTime(job.eta_s):(incomplete?'Paused':'Done')}</b></span></div>`+
+    pageCard+feedHtml+
+    `<div class="row">`+
+    (running?'<button id="gpucancel">Pause &amp; save progress</button>':'')+
+    (!running&&(job.status!=='completed'||incomplete)?'<button class="primary" id="gpuresume">Resume</button>':'')+
+    (job.has_pdf?`<a class="primary" style="text-decoration:none;padding:10px 15px;border-radius:8px;font-size:.9rem;font-weight:600;display:inline-flex;align-items:center;gap:8px" href="${backendBase}/api/jobs/${job.job_id}/download/pdf">Download Searchable .pdf</a>`:'')+
+    (job.has_md?`<a style="text-decoration:none;padding:10px 15px;border-radius:8px;font-size:.9rem;font-weight:600;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:#fff;color:#373646" href="${backendBase}/api/jobs/${job.job_id}/download/md">Download .md</a>`:'')+
+    `<button id="gpuflagged" title="View which pages have warnings (not errors)">Pages to check</button>`+
+    `<button id="gputimings" title="See slowest pages and startup/processing speed">Speed &amp; slow pages</button>`+
+    `<button id="gpuopenfolder" title="Open the folder containing your saved PDF and Markdown">Open output folder</button>`+
+    (job.has_md&&record?'<button id="gpuopenreview">Open in Review pane</button>':'')+
+    `</div>`+
+    `<div class="geminibar"><input id="geminipages" type="text" placeholder="Extract original pages for Gemini (e.g. 22, 30, 83-106)"><button id="gpuextract">Extract .pdf for Gemini</button><button id="gpusplit">Split by PDF Bookmarks</button></div>`+
+    `<p id="gpumsg" style="margin-top:6px;font-size:.82rem;color:var(--muted)"></p>`;
+
+  if($('#gpucancel'))$('#gpucancel').onclick=async()=>{const b=$('#gpucancel');b.disabled=true;b.textContent='Pausing & saving…';if($('#gpumsg'))$('#gpumsg').textContent='Stopping current page immediately and saving all completed pages…';await fetch(backendBase+'/api/jobs/'+job.job_id+'/cancel',{method:'POST'});status('Pause requested…')};
+  if($('#gpuresume'))$('#gpuresume').onclick=async()=>{
+    const r=await fetch(backendBase+'/api/jobs/'+job.job_id+'/resume',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:$('#engine').value})});
+    if(r.ok){activeJob=await r.json();pollGpuJob(activeJob.job_id)}
+  };
+  if($('#gpuopenreview'))$('#gpuopenreview').onclick=()=>loadGpuDraftIntoReview(job.job_id);
+  $('#gpuopenfolder').onclick=async()=>{
+    const r=await fetch(backendBase+'/api/jobs/'+job.job_id+'/open-folder',{method:'POST'});
+    if(r.ok)$('#gpumsg').textContent='Opened output folder in File Explorer.';
+  };
+  $('#gpuflagged').onclick=async()=>{
+    try{
+      const r=await fetch(backendBase+'/api/jobs/'+job.job_id+'/flagged');
+      const d=await r.json();
+      if(!r.ok)throw Error(d.error||'Could not load pages to check');
+      const groups=[
+        ['amounts','Amounts or percentages to verify (highest priority)'],
+        ['invoice_recovery','Handwritten invoices / receipts (auto-recovered — verify amounts against original)'],
+        ['watchdog_fallback','Slow pages auto-recovered with Fast mode (check or extract for Gemini)'],
+        ['tables','Complex table warnings'],
+        ['blank_or_image','Drawings, photos or blank pages (very little text)'],
+        ['simplified_chinese','Minor Simplified Chinese characters (read accurately, verify wording before quoting)'],
+        ['other','Other notes']
+      ];
+      const blocks=groups.map(([k,lbl])=>{
+        const arr=d.categories?.[k]||[];
+        if(!arr.length)return '';
+        const list=arr.map(x=>`PDF ${x.pdf_page} (${esc(x.pdf_label)})`).join(', ');
+        return `<div class="flagcat"><h4>${lbl} — ${arr.length} page${arr.length===1?'':'s'}</h4><p>${list}</p></div>`;
+      }).filter(Boolean).join('');
+      $('#dialog').classList.add('wide');
+      modal(`Pages to check (${d.total_flagged} total)`,
+        `<p>These pages are <b>not failures</b>—Folio highlights them so you can focus your review on the few pages that matter most.</p>`+(blocks||'<p>No pages flagged so far.</p>'));
+      $('#dialog').addEventListener('close',()=>$('#dialog').classList.remove('wide'),{once:true});
+    }catch(e){report(e.message)}
+  };
+  $('#gputimings').onclick=async()=>{
+    try{
+      const r=await fetch(backendBase+'/api/jobs/'+job.job_id+'/timings');
+      const d=await r.json();
+      if(!r.ok)throw Error(d.error||'Speed stats unavailable');
+      const rows=(d.slowest||[]).map(s=>{
+        const stages=Object.entries(s.timings||{}).filter(([k])=>k!=='total_s').map(([k,v])=>`${k}=${v}s`).join(', ')||'—';
+        const sz=Array.isArray(s.render_size)?`${s.render_size[0]}×${s.render_size[1]}`:'—';
+        return `<tr><td>PDF ${s.pdf_page} (${esc(s.pdf_label||'')})</td><td><b>${s.wall_s||s.duration_s}s</b></td><td>${esc(s.engine)}</td><td>${sz}</td><td>${esc(stages)}</td><td>${s.warnings}</td></tr>`;
+      }).join('');
+      $('#dialog').classList.add('wide');
+      modal('Speed & slowest pages (Top 20)',
+        `<p>Finished: <b>${d.count}</b> pages · Median: <b>${d.median_s}s</b> · Average: <b>${d.mean_s}s</b> · 95th percentile: <b>${d.p95_s}s</b> · AI startup time: <b>${d.model_load_s?d.model_load_s.toFixed(1)+'s':'—'}</b></p>`+
+        (rows?`<table class="timingtbl"><thead><tr><th>Page</th><th>Time</th><th>Engine</th><th>Size</th><th>Step breakdown</th><th>Notes</th></tr></thead><tbody>${rows}</tbody></table>`:'<p>No completed pages logged yet.</p>'));
+      $('#dialog').addEventListener('close',()=>$('#dialog').classList.remove('wide'),{once:true});
+    }catch(e){report(e.message)}
+  };
+  $('#gpuextract').onclick=async()=>{
+    const spec=$('#geminipages').value.trim();
+    if(!spec)return report('Enter page numbers to extract (e.g. 22, 30, 83-106).');
+    report('');$('#gpumsg').textContent='Extracting lossless PDF pages…';
+    try{
+      const r=await fetch(backendBase+'/api/jobs/'+job.job_id+'/extract-pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pages:spec})});
+      if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||'Extract failed')}
+      const blob=await r.blob();
+      download(blob,job.filename.replace(/\.pdf$/i,'')+' - Gemini Extract.pdf');
+      $('#gpumsg').textContent=`Extracted pages (${spec}) ready for Gemini (${(blob.size/1048576).toFixed(2)} MB).`;
+    }catch(e){report(e.message);$('#gpumsg').textContent=''}
+  };
+  $('#gpusplit').onclick=async()=>{
+    report('');$('#gpumsg').textContent='Splitting original PDF losslessly by bookmarks…';
+    try{
+      const r=await fetch(backendBase+'/api/jobs/'+job.job_id+'/split-bookmarks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({})});
+      const info=await r.json();
+      if(!r.ok)throw Error(info.error||'Bookmark split failed');
+      $('#gpumsg').textContent=`Split ${info.count} lossless PDFs into: ${info.output_dir}`;
+    }catch(e){report(e.message);$('#gpumsg').textContent=''}
+  };
+}
+async function loadGpuDraftIntoReview(jobId){
+  if(!record)return;
+  try{
+    const r=await fetch(backendBase+'/api/jobs/'+jobId+'/download/md');
+    if(!r.ok)throw Error('Could not load generated Markdown.');
+    const text=await r.text();
+    const labels=await record.pdf.getPageLabels();
+    const pages=readWorkingDraft(text,record,labels);
+    record={...record,pages,boundDraft:true};records.unshift(record);
+    index=0;selection();review();$('#review').scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(e){report(e.message)}
+}
+function pollGpuJob(jobId){
+  if(pollTimer)clearInterval(pollTimer);
+  const tick=async()=>{
+    try{
+      const r=await fetch(backendBase+'/api/jobs/'+jobId);
+      if(!r.ok)return;
+      const job=await r.json();
+      activeJob=job;renderGpuJob(job);
+      if(!['queued','running','exporting'].includes(job.status)){
+        clearInterval(pollTimer);pollTimer=null;lock(false);
+        if(job.status==='completed'){
+          status('Local GPU conversion complete.');
+          if(job.has_md&&record&&!job.pages_spec)await loadGpuDraftIntoReview(job.job_id);
+        }
+      }
+    }catch(e){clearInterval(pollTimer);pollTimer=null;lock(false);report('Lost connection to local GPU server. '+e.message)}
+  };
+  tick();pollTimer=setInterval(tick,1000);
+}
+async function convertLocalGpu(){
+  if(busy||!record||!backendBase)return;
+  report('');lock(true);
+  try{
+    const wantPdf=$('#exportpdf').getAttribute('aria-checked')==='true';
+    const pagesSpec=$('#pagerange').value.trim();
+    const headers={
+      'Content-Type':'application/pdf',
+      'X-Folio-Filename':encodeURIComponent(record.name),
+      'X-Folio-Mode':$('#engine').value,
+      'X-Folio-Export-Pdf':String(wantPdf),
+      'X-Folio-Export-Md':'true',
+    };
+    if(pagesSpec)headers['X-Folio-Pages']=pagesSpec;
+    if(savedOutputDir)headers['X-Folio-Output-Dir']=encodeURIComponent(savedOutputDir);
+    const p=ensureGpuPanel();
+    p.innerHTML='<p>Sending PDF to local 127.0.0.1 GPU server…</p>';
+    const r=await fetch(backendBase+'/api/jobs',{method:'POST',headers,body:record.file});
+    if(!r.ok){const err=await r.json().catch(()=>({}));throw Error(err.error||'Backend rejected request')}
+    activeJob=await r.json();
+    pollGpuJob(activeJob.job_id);
+  }catch(e){lock(false);report('Local GPU start failed: '+e.message)}
+}
+$('#runlocalpath').onclick=async()=>{
+  if(busy||!backendBase)return;
+  const pdfPath=$('#localpath').value.trim();
+  if(!pdfPath)return report('Enter a local PDF path (e.g. C:\\PaddleOCR\\test.pdf).');
+  report('');lock(true);
+  try{
+    const wantPdf=$('#exportpdf').getAttribute('aria-checked')==='true';
+    const pagesSpec=$('#pagerange').value.trim()||null;
+    const r=await fetch(backendBase+'/api/jobs',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({pdf_path:pdfPath,mode:$('#engine').value,pages:pagesSpec,export_pdf:wantPdf,export_md:true,output_dir:savedOutputDir||null})
+    });
+    if(!r.ok){const err=await r.json().catch(()=>({}));throw Error(err.error||'Could not start local path job')}
+    activeJob=await r.json();
+    pollGpuJob(activeJob.job_id);
+  }catch(e){lock(false);report('Local GPU start failed: '+e.message)}
+};
+$('#extractlocalpath').onclick=async()=>{
+  if(busy||!backendBase)return;
+  const pdfPath=$('#localpath').value.trim(),spec=$('#pagerange').value.trim();
+  if(!pdfPath||!spec)return report('Enter both Local PDF path and Page range (e.g. 22, 30, 83-106).');
+  report('');lock(true);
+  try{
+    const r=await fetch(backendBase+'/api/extract-pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pdf_path:pdfPath,pages:spec})});
+    if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||'Extract failed')}
+    const blob=await r.blob();
+    download(blob,'Gemini Extract.pdf');
+    status(`Extracted pages (${spec}) cleanly (${(blob.size/1048576).toFixed(2)} MB).`);
+  }catch(e){report(e.message)}finally{lock(false)}
+};
+$('#splitlocalpath').onclick=async()=>{
+  if(busy||!backendBase)return;
+  const pdfPath=$('#localpath').value.trim();
+  if(!pdfPath)return report('Enter a Local PDF path to split by bookmarks.');
+  report('');lock(true);
+  try{
+    const r=await fetch(backendBase+'/api/split-bookmarks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pdf_path:pdfPath,output_dir:savedOutputDir||null})});
+    const info=await r.json();
+    if(!r.ok)throw Error(info.error||'Bookmark split failed');
+    const p=ensureGpuPanel();
+    p.innerHTML=`<div class="cardhead"><span class="iconbox">${icon('files')}</span><div><h2>Bookmark Split Complete</h2><p>Split ${info.count} lossless PDFs ready for Gemini.</p></div></div><p style="margin-top:10px;font-size:.85rem">Output folder: <code>${esc(info.output_dir)}</code></p>`;
+  }catch(e){report(e.message)}finally{lock(false)}
+};
 async function convert(){
+  if(isLocalGpuMode())return convertLocalGpu();
   if(busy||!record)return;report('');lock(true);$('#progress').hidden=false;
   let worker,current=1;
   const src=record,config={mode:$('#mode').value},pages=[];
@@ -88,6 +453,51 @@ function review(){
   clearPreview();if(!record?.pages.length)return;
   $('#review').hidden=false;$('#review').innerHTML='<div class="cardhead"><span class="iconbox">'+icon('bookopen')+'</span><div><h2>Review & export</h2><p>Check the transcript against the original. Add descriptions for visual evidence.</p></div></div><div class="reviewtools"><select id="page" aria-label="PDF page">'+record.pages.map((_,i)=>'<option value="'+i+'">PDF page '+(i+1)+' of '+record.pages.length+'</option>').join('')+'</select><p id="method"></p></div><p id="warning" class="warning" hidden></p><div class="panes"><div><h3>Original page</h3><div class="paperpreview" id="original"></div></div><div><label for="body">Markdown transcript</label><textarea dir="auto" spellcheck="false" id="body"></textarea></div></div><div class="row footeractions"><button id="checked"></button><button class="primary" id="md">Download .md</button><button id="zip">Download ZIP</button></div><p id="exportstatus" role="status"></p>';
   $('#page').onchange=e=>{index=Number(e.target.value);showPage()};$('#body').oninput=e=>{record.pages[index].body=e.target.value;record.pages[index].checked=false;checkBtn()};
+  if(record.boundDraft){
+    for(const option of $('#page').options){
+      const page=record.pages[Number(option.value)];
+      option.textContent='PDF '+(Number(option.value)+1)+' · Bundle '+page.label;
+    }
+    const next=document.createElement('button');
+    next.textContent='Next flagged page';
+    next.onclick=()=>{
+      for(let offset=1;offset<=record.pages.length;offset++){
+        const i=(index+offset)%record.pages.length;
+        if(record.pages[i].note&&!record.pages[i].checked){index=i;showPage();return}
+      }
+      status('All flagged pages have been reviewed.');
+    };
+    $('#page').after(next);
+  }
+  if(backendBase&&activeJob){
+    const bar=document.createElement('div');
+    bar.className='reproctools';
+    bar.innerHTML='<button id="reproc300" type="button">Re-read page (Extra Sharp)</button><button id="reproctile" type="button">Re-read page (4-Part Table)</button><button id="rebuildpdf" type="button">Update Searchable .pdf</button>';
+    $('.reviewtools').after(bar);
+    const runReproc=async preset=>{
+      if(busy)return;report('');lock(true);$('#exportstatus').textContent=`Reprocessing PDF page ${index+1} (${preset})…`;
+      try{
+        const r=await fetch(backendBase+'/api/jobs/'+activeJob.job_id+'/reprocess-page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({page:index+1,preset})});
+        const res=await r.json();if(!r.ok)throw Error(res.error||'Reprocess failed');
+        record.pages[index].body=res.markdown||'[No transcribed text]';
+        record.pages[index].method=res.method||preset;
+        record.pages[index].note=(res.warnings||[]).join(' ');
+        record.pages[index].checked=false;
+        showPage();$('#exportstatus').textContent=`Page ${index+1} updated in ${res.duration_s}s. Click Rebuild Searchable .pdf to refresh PDF.`;
+      }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false)}
+    };
+    $('#reproc300').onclick=()=>runReproc('vlm_300dpi');
+    $('#reproctile').onclick=()=>runReproc('vlm_tiled');
+    $('#rebuildpdf').onclick=async()=>{
+      if(busy)return;report('');lock(true);$('#exportstatus').textContent='Rebuilding Searchable .pdf & .md from checkpoints…';
+      try{
+        const r=await fetch(backendBase+'/api/jobs/'+activeJob.job_id+'/rebuild-exports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({export_pdf:true,export_md:true})});
+        const res=await r.json();if(!r.ok)throw Error(res.error||'Rebuild failed');
+        $('#exportstatus').textContent=`Rebuilt ${res.completed_pages} pages. Download updated PDF/MD from the Local GPU panel above.`;
+        const jr=await fetch(backendBase+'/api/jobs/'+activeJob.job_id);if(jr.ok){activeJob=await jr.json();renderGpuJob(activeJob)}
+      }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false)}
+    };
+  }
   $('#checked').onclick=()=>{record.pages[index].checked=!record.pages[index].checked;checkBtn()};$('#md').onclick=()=>download(new Blob([markdown(record,false)],{type:'text/markdown;charset=utf-8'}),stem()+'.md');$('#zip').onclick=exportZip;
   showPage();
 }

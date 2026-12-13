@@ -1,0 +1,18 @@
+# Folio Local Backend Requirements (Python 3.11 recommended)
+#
+# Step 1: Install PaddlePaddle matching THIS machine's hardware:
+#   - NVIDIA GPU (RTX 20/30/40/50 series, CUDA 12.6):
+#       pip install paddlepaddle-gpu==3.2.0 -i https://www.paddlepaddle.org.cn/packages/stable/cu126/
+#   - No NVIDIA GPU (Intel / AMD / CPU-only PC):
+#       pip install paddlepaddle==3.2.0
+#
+# Step 2: Install OCR and PDF packages:
+#       pip install -r backend/requirements.txt
+#
+# Note: The Folio companion server uses Python's standard library HTTP server;
+#       no FastAPI/Uvicorn/Flask installation is required.
+
+paddleocr>=3.3.0,<4.0
+pymupdf>=1.24.0
+numpy>=1.26.0
+pillow>=10.0.0
