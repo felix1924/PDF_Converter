@@ -6,6 +6,20 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.6.0] — 2026-12-14 — Visual review
+
+- Route sparse image pages through local orientation, region and low-contrast checks.
+- List candidate labels and possible crossed-out decimal readings separately from the transcript. Retain unresolved warnings.
+- Suggest comparison pages within the export using layout, table spacing and shared identifiers. Provide independent rotation and zoom in Review.
+
+## [0.5.0] — 2026-12-13 — Evidence review and export safeguards
+
+- Retry short WhatsApp captures with line OCR. Flag missing Markdown bodies even when headers were recognized.
+- Retain visible PDF text and avoid stripping mixed layers, links or annotations. Check page pixels when removing hidden text. Preserve original page labels in extracts.
+- Give interrupted exports, selections and repeat runs separate filenames. Keep Markdown edits separate from PDF rebuilds.
+- Round-trip the bookmark table, printed labels, edits and review state. Bind reprocessing to the loaded job.
+- Compare selected monetary amounts, percentages, dates, periods, negations and names against a second reading. Differences require source review.
+
 ## [0.4.0] — 2026-12-13 — Custom Output Folder, Handwritten Invoice Recovery & Post-Audit Quality Fixes
 
 ### Summary

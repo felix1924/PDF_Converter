@@ -1,11 +1,11 @@
 import {icons,icon} from './icons.js';
 import {openPDF,renderPage,extractPage,imageName,markdown} from './extract.js';
-import {readWorkingDraft} from './working-draft.js';
+import {readWorkingDraft,visualGuide} from './working-draft.js';
 icons();
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const langs={eng:'English',chi_tra:'Chinese (Traditional)',chi_sim:'Chinese (Simplified)',ara:'Arabic',fra:'French',deu:'German',hin:'Hindi',ita:'Italian',jpn:'Japanese',kor:'Korean',por:'Portuguese',rus:'Russian',spa:'Spanish'};
-let choices=['eng','chi_tra'],record=null,index=0,busy=false,previewVersion=0,previewURL=null;
+let choices=['eng','chi_tra'],record=null,index=0,busy=false,previewVersion=0;
 let backendBase=null,backendInfo=null,activeJob=null,pollTimer=null,savedOutputDir='';
 const records=[];
 function languageText(){$('#langvalue').textContent=choices.length===1?langs[choices[0]]:choices.length+' languages selected'}
@@ -126,7 +126,8 @@ async function historyView(){
         if(jobs?.length){
           html+='<div class="savedhead">Saved conversions on this PC (safe across restarts)</div>'+jobs.map(j=>{
             const incomplete=j.total_target&&j.completed<j.total_target;
-            const badge=j.status==='running'?'IN PROGRESS':(incomplete?'PAUSED':'COMPLETED');
+            const badge=['running','queued','exporting'].includes(j.status)?'IN PROGRESS':
+              j.status==='failed'?'FAILED':(incomplete||j.status==='cancelled'?'PAUSED':'COMPLETED');
             return `<div class="record">${icon('files')}<div><b>${esc(j.filename)}</b><small>${badge} · ${j.completed}/${j.total_target||'—'} pages · ${esc(modeNames[j.mode]||j.mode)} · ${j.warnings_count} to check</small></div><div class="row">`+
             (j.status!=='running'&&(j.status!=='completed'||incomplete)?`<button class="primary" data-gpuresume="${esc(j.job_id)}">Resume</button>`:'')+
             (j.has_pdf?`<a style="text-decoration:none;padding:9px 12px;border-radius:8px;font-size:.84rem;font-weight:600;border:1px solid var(--line);background:#fff;color:#373646" href="${backendBase}/api/jobs/${esc(j.job_id)}/download/pdf">PDF</a>`:'')+
@@ -152,7 +153,7 @@ async function historyView(){
     if(r.ok){activeJob=await r.json();renderGpuJob(activeJob)}
   });
 }
-function clearPreview(){previewVersion++;if(previewURL)URL.revokeObjectURL(previewURL);previewURL=null;$('#review').hidden=true;$('#review').innerHTML=''}
+function clearPreview(){previewVersion++;$('#review').hidden=true;$('#review').innerHTML=''}
 function selection(){
   const d=$('#selection');d.hidden=!record;$('#drop').hidden=!!record;
   if(!record){d.innerHTML='';return}
@@ -171,7 +172,7 @@ $('#draftfile').onchange=async event=>{
   try{
     const labels=await record.pdf.getPageLabels();
     const pages=readWorkingDraft(await file.text(),record,labels);
-    record={...record,pages,boundDraft:true};records.unshift(record);
+    record={...record,pages,boundDraft:true,jobId:null};records.unshift(record);
     index=0;selection();review();status('Working draft opened.');
     $('#review').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(error){report(error.message)}finally{lock(false)}
@@ -206,7 +207,7 @@ function renderGpuJob(job){
   const pct=job.total_target?Math.round(100*job.completed/job.total_target):0;
   const running=job.status==='queued'||job.status==='running'||job.status==='exporting';
   const incomplete=job.total_target&&job.completed<job.total_target;
-  const statusLabel=running?'Converting':(incomplete?'Paused':'Completed');
+  const statusLabel=running?'Converting':job.status==='failed'?'Failed':(incomplete||job.status==='cancelled'?'Paused':'Completed');
   const title=`${statusLabel}: ${esc(job.filename)}`;
   const phaseText={
     queued:'Preparing local AI…',starting:'Checking saved progress & waking up AI…',
@@ -215,7 +216,7 @@ function renderGpuJob(job){
     exporting_md:'Writing AI-ready Markdown (.md)…',exporting_pdf:'Building Searchable PDF (.pdf)…',
     completed:'All pages complete. Your Searchable PDF and Markdown are ready.',
     cancelled:`Paused at ${job.completed} of ${job.total_target} pages. All finished pages are safely saved.`,
-    failed:'Stopped with error: '+esc(job.error||'Unknown error')
+    failed:job.failed_pages?.length?'Incomplete. Retry failed pages: '+esc(job.failed_pages.join(', ')):'Stopped with error: '+esc(job.error||'Unknown error')
   }[job.phase]||esc(job.phase);
 
   // Per-page live step card while converting
@@ -272,7 +273,11 @@ function renderGpuJob(job){
       const d=await r.json();
       if(!r.ok)throw Error(d.error||'Could not load pages to check');
       const groups=[
+        ['revisions','Possible crossed-out values'],
+        ['visual','Drawings, photographs and low-contrast pages'],
         ['amounts','Amounts or percentages to verify (highest priority)'],
+        ['legal_fields','Dates, deadlines, negations or party names to verify'],
+        ['screenshots','WhatsApp messages to check against the screenshot'],
         ['invoice_recovery','Handwritten invoices / receipts (auto-recovered — verify amounts against original)'],
         ['watchdog_fallback','Slow pages auto-recovered with Fast mode (check or extract for Gemini)'],
         ['tables','Complex table warnings'],
@@ -317,7 +322,7 @@ function renderGpuJob(job){
       const r=await fetch(backendBase+'/api/jobs/'+job.job_id+'/extract-pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pages:spec})});
       if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||'Extract failed')}
       const blob=await r.blob();
-      download(blob,job.filename.replace(/\.pdf$/i,'')+' - Gemini Extract.pdf');
+      download(blob,job.filename.replace(/\.pdf$/i,'')+' - Extract (p'+spec.replace(/[^0-9,-]/g,'').slice(0,48)+').pdf');
       $('#gpumsg').textContent=`Extracted pages (${spec}) ready for Gemini (${(blob.size/1048576).toFixed(2)} MB).`;
     }catch(e){report(e.message);$('#gpumsg').textContent=''}
   };
@@ -333,13 +338,15 @@ function renderGpuJob(job){
 }
 async function loadGpuDraftIntoReview(jobId){
   if(!record)return;
+  const owner=record;
   try{
     const r=await fetch(backendBase+'/api/jobs/'+jobId+'/download/md');
     if(!r.ok)throw Error('Could not load generated Markdown.');
     const text=await r.text();
     const labels=await record.pdf.getPageLabels();
-    const pages=readWorkingDraft(text,record,labels);
-    record={...record,pages,boundDraft:true};records.unshift(record);
+    if(record!==owner)return;
+    const pages=readWorkingDraft(text,owner,labels);
+    record={...owner,pages,boundDraft:true,jobId};records.unshift(record);
     index=0;selection();review();$('#review').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){report(e.message)}
 }
@@ -412,7 +419,7 @@ $('#extractlocalpath').onclick=async()=>{
     const r=await fetch(backendBase+'/api/extract-pdf',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pdf_path:pdfPath,pages:spec})});
     if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||'Extract failed')}
     const blob=await r.blob();
-    download(blob,'Gemini Extract.pdf');
+    download(blob,pdfPath.split(/[\\/]/).pop().replace(/\.pdf$/i,'')+' - Extract (p'+spec.replace(/[^0-9,-]/g,'').slice(0,48)+').pdf');
     status(`Extracted pages (${spec}) cleanly (${(blob.size/1048576).toFixed(2)} MB).`);
   }catch(e){report(e.message)}finally{lock(false)}
 };
@@ -445,56 +452,79 @@ async function convert(){
       progress('Reading page');const page=await src.pdf.getPage(current);
       try{const out=await extractPage(page,config,getWorker);out.label=labels?.[current-1];pages.push(out)}finally{page.cleanup()}
     }
-    record={...src,pages};records.unshift(record);index=0;selection();review();status('Conversion complete. Review pages or export.');
+    record={...src,pages,boundDraft:false,jobId:null};records.unshift(record);index=0;selection();review();status('Conversion complete. Review pages or export.');
     $('#review').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(e){report('Conversion stopped at PDF page '+current+'. '+e.message+' Try a different extraction mode or a smaller PDF.');$('#progress').hidden=true}finally{if(worker)await worker.terminate();lock(false)}
 }
 function review(){
   clearPreview();if(!record?.pages.length)return;
-  $('#review').hidden=false;$('#review').innerHTML='<div class="cardhead"><span class="iconbox">'+icon('bookopen')+'</span><div><h2>Review & export</h2><p>Check the transcript against the original. Add descriptions for visual evidence.</p></div></div><div class="reviewtools"><select id="page" aria-label="PDF page">'+record.pages.map((_,i)=>'<option value="'+i+'">PDF page '+(i+1)+' of '+record.pages.length+'</option>').join('')+'</select><p id="method"></p></div><p id="warning" class="warning" hidden></p><div class="panes"><div><h3>Original page</h3><div class="paperpreview" id="original"></div></div><div><label for="body">Markdown transcript</label><textarea dir="auto" spellcheck="false" id="body"></textarea></div></div><div class="row footeractions"><button id="checked"></button><button class="primary" id="md">Download .md</button><button id="zip">Download ZIP</button></div><p id="exportstatus" role="status"></p>';
-  $('#page').onchange=e=>{index=Number(e.target.value);showPage()};$('#body').oninput=e=>{record.pages[index].body=e.target.value;record.pages[index].checked=false;checkBtn()};
+  $('#review').hidden=false;$('#review').innerHTML='<div class="cardhead"><span class="iconbox">'+icon('bookopen')+'</span><div><h2>Review & export</h2><p>Check the transcript against the original. Add descriptions for visual evidence.</p></div></div><div class="reviewtools"><select id="page" aria-label="PDF page">'+record.pages.map((_,i)=>'<option value="'+i+'">PDF page '+(i+1)+' of '+record.pages.length+'</option>').join('')+'</select><p id="method"></p></div><p id="warning" class="warning" hidden></p><div class="reproctools" id="compare"></div><div class="panes"><div><h3 id="sourceTitle">Original page</h3><div class="paperpreview" id="original"></div></div><div id="peerPane" hidden><h3 id="peerTitle"></h3><div class="paperpreview" id="peer"></div></div><div id="transcript"><label for="body">Markdown transcript</label><textarea dir="auto" spellcheck="false" id="body"></textarea></div></div><div class="row footeractions"><button id="checked"></button><button class="primary" id="md">Download .md</button><button id="zip">Download ZIP</button></div><p id="exportstatus" role="status"></p>';
+  $('#page').onchange=e=>{index=Number(e.target.value);showPage()};$('#body').oninput=e=>{record.pages[index].body=e.target.value;record.pages[index].edited=true;record.pages[index].checked=false;checkBtn()};
   if(record.boundDraft){
     for(const option of $('#page').options){
       const page=record.pages[Number(option.value)];
       option.textContent='PDF '+(Number(option.value)+1)+' · Bundle '+page.label;
     }
+    const queue=document.createElement('select');
+    queue.setAttribute('aria-label','Review priority');
+    const categories=[
+      ['Possible strikeouts',/疑似劃線刪改/],
+      ['Visual review',/圖像補讀/],
+      ['1 · Missing text / failed', /未能辨認正文|未能辨認文字|處理失敗/],
+      ['2 · Screenshots / fallback', /WhatsApp|手寫發票|降級/],
+      ['3 · Legal or numeric differences', /交叉核對|異常金額/],
+      ['All flagged pages', /./]
+    ];
+    const matches=(page,re)=>!page.checked&&re.test(page.note||'');
+    for(const [i,[title,re]] of categories.entries()){
+      queue.add(new Option(title,String(i)));
+    }
+    queue.selectedIndex=categories.findIndex(([,re])=>record.pages.some(p=>matches(p,re)));
+    if(queue.selectedIndex<0)queue.selectedIndex=categories.length-1;
     const next=document.createElement('button');
     next.textContent='Next flagged page';
     next.onclick=()=>{
       for(let offset=1;offset<=record.pages.length;offset++){
         const i=(index+offset)%record.pages.length;
-        if(record.pages[i].note&&!record.pages[i].checked){index=i;showPage();return}
+        if(matches(record.pages[i],categories[queue.selectedIndex][1])){index=i;showPage();return}
       }
-      status('All flagged pages have been reviewed.');
+      status('No pending pages in this group. Choose another review group.');
     };
-    $('#page').after(next);
+    $('#page').after(queue,next);
   }
-  if(backendBase&&activeJob){
+  if(backendBase&&record.jobId){
+    const owner=record,jobId=record.jobId;
     const bar=document.createElement('div');
     bar.className='reproctools';
     bar.innerHTML='<button id="reproc300" type="button">Re-read page (Extra Sharp)</button><button id="reproctile" type="button">Re-read page (4-Part Table)</button><button id="rebuildpdf" type="button">Update Searchable .pdf</button>';
     $('.reviewtools').after(bar);
     const runReproc=async preset=>{
-      if(busy)return;report('');lock(true);$('#exportstatus').textContent=`Reprocessing PDF page ${index+1} (${preset})…`;
+      if(busy||owner!==record)return;
+      const number=index+1,target=owner.pages[index],previous=target.body;
+      if((target.checked||target.edited)&&!confirm('Replace the reviewed or edited text on this page? Download your .md first to keep a copy.'))return;
+      report('');lock(true);$('#exportstatus').textContent=`Reprocessing PDF page ${index+1} (${preset})…`;
       try{
-        const r=await fetch(backendBase+'/api/jobs/'+activeJob.job_id+'/reprocess-page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({page:index+1,preset})});
+        const r=await fetch(backendBase+'/api/jobs/'+jobId+'/reprocess-page',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({page:number,preset})});
         const res=await r.json();if(!r.ok)throw Error(res.error||'Reprocess failed');
-        record.pages[index].body=res.markdown||'[No transcribed text]';
-        record.pages[index].method=res.method||preset;
-        record.pages[index].note=(res.warnings||[]).join(' ');
-        record.pages[index].checked=false;
-        showPage();$('#exportstatus').textContent=`Page ${index+1} updated in ${res.duration_s}s. Click Rebuild Searchable .pdf to refresh PDF.`;
+        if(res.pdf_page!==number||target.body!==previous||owner!==record)throw Error('Review changed. Kept your current text.');
+        target.body=[res.markdown||'[No transcribed text]',res.visual].filter(Boolean).join('\n\n');
+        target.method=res.method||preset;
+        target.note=(res.warnings||[]).join(' ');
+        target.printedPage=res.printed_page||target.printedPage;
+        target.checked=false;
+        target.edited=false;
+        showPage();$('#exportstatus').textContent='Page '+number+' updated. Download .md to save edits. Update Searchable .pdf to refresh the OCR layer.';
       }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false)}
     };
     $('#reproc300').onclick=()=>runReproc('vlm_300dpi');
     $('#reproctile').onclick=()=>runReproc('vlm_tiled');
     $('#rebuildpdf').onclick=async()=>{
-      if(busy)return;report('');lock(true);$('#exportstatus').textContent='Rebuilding Searchable .pdf & .md from checkpoints…';
+      if(busy)return;report('');lock(true);$('#exportstatus').textContent='Rebuilding Searchable .pdf from OCR checkpoints…';
       try{
-        const r=await fetch(backendBase+'/api/jobs/'+activeJob.job_id+'/rebuild-exports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({export_pdf:true,export_md:true})});
+        const r=await fetch(backendBase+'/api/jobs/'+jobId+'/rebuild-exports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({export_pdf:true,export_md:false})});
         const res=await r.json();if(!r.ok)throw Error(res.error||'Rebuild failed');
-        $('#exportstatus').textContent=`Rebuilt ${res.completed_pages} pages. Download updated PDF/MD from the Local GPU panel above.`;
-        const jr=await fetch(backendBase+'/api/jobs/'+activeJob.job_id);if(jr.ok){activeJob=await jr.json();renderGpuJob(activeJob)}
+        $('#exportstatus').textContent=`Rebuilt ${res.completed_pages} pages. Download the PDF above. Use Download .md here to save manual edits.`;
+        const jr=await fetch(backendBase+'/api/jobs/'+jobId);if(jr.ok){activeJob=await jr.json();renderGpuJob(activeJob)}
       }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false)}
     };
   }
@@ -503,15 +533,58 @@ function review(){
 }
 function checkBtn(){const yes=record.pages[index].checked;$('#checked').textContent=yes?'Reviewed ✓':'Mark as reviewed';$('#checked').setAttribute('aria-pressed',yes)}
 async function showPage(){
-  const version=++previewVersion,p=record.pages[index];
-  $('#page').value=index;$('#method').textContent=p.method;$('#warning').textContent=p.note;$('#warning').hidden=!p.note;$('#body').value=p.body;checkBtn();$('#original').textContent='Rendering original page…';
-  try{
-    const page=await record.pdf.getPage(index+1);const canvas=await renderPage(page,1100);
-    const blob=await new Promise((ok,fail)=>canvas.toBlob(b=>b?ok(b):fail(Error('Image unavailable'))));canvas.width=canvas.height=0;
-    if(version!==previewVersion)return;
-    if(previewURL)URL.revokeObjectURL(previewURL);previewURL=URL.createObjectURL(blob);
-    const img=new Image();img.alt='Original PDF page '+(index+1);img.src=previewURL;$('#original').replaceChildren(img);
-  }catch(e){if(version===previewVersion)$('#original').textContent='Page preview unavailable. '+e.message}
+  const version=++previewVersion,owner=record,number=index+1,p=owner.pages[index];
+  $('#page').value=index;$('#method').textContent=p.method;$('#warning').textContent=p.note;
+  $('#warning').hidden=!p.note;$('#body').value=p.body;checkBtn();
+  const guide=n=>visualGuide(owner.pages[n-1].body,n,owner.pages.length);
+  const bar=$('#compare'),peerPane=$('#peerPane');
+  const active=()=>version===previewVersion&&owner===record;
+  bar.replaceChildren();
+  peerPane.hidden=true;
+  $('#peer').replaceChildren();
+  $('#sourceTitle').textContent='Original · PDF '+number;
+  function action(label,run){
+    const b=document.createElement('button');
+    b.type='button';b.textContent=label;b.onclick=run;bar.append(b);
+    return b;
+  }
+  // Each pane has its own render sequence so late responses cannot replace a newer page.
+  function viewer(target){
+    let sequence=0,n,angle;
+    async function render(){
+      const seq=++sequence;
+      target.textContent='Rendering PDF '+n+'…';
+      try{
+        const page=await owner.pdf.getPage(n);
+        if(!active()||seq!==sequence)return;
+        const canvas=await renderPage(page,1800,9500000,angle);
+        if(!active()||seq!==sequence)return;
+        canvas.title='Click to zoom';
+        canvas.setAttribute('aria-label','PDF '+n);
+        canvas.onclick=()=>canvas.classList.toggle('zoomed');
+        target.replaceChildren(canvas);
+        target.scrollTop=target.scrollLeft=0;
+      }catch(e){if(active()&&seq===sequence)target.textContent='Preview unavailable. '+e.message}
+    }
+    return {open(page){n=page;angle=guide(n).angle;return render()},
+      turn(){angle=(angle+90)%360;return render()},close(){sequence++;target.replaceChildren()}};
+  }
+  const original=viewer($('#original')),peer=viewer($('#peer'));
+  action('Rotate original',original.turn);
+  const rotate=action('Rotate comparison',peer.turn);
+  rotate.hidden=true;
+  for(const n of guide(number).peers){
+    action('Compare PDF '+n,()=>{
+      peerPane.hidden=false;rotate.hidden=false;close.hidden=false;
+      $('#peerTitle').textContent='Possible match · PDF '+n+' · Bundle '+owner.pages[n-1].label;
+      peer.open(n);
+    });
+  }
+  const close=action('Close comparison',()=>{
+    peer.close();peerPane.hidden=true;rotate.hidden=true;close.hidden=true;
+  });
+  close.hidden=true;
+  await original.open(number);
 }
 function stem(){return record.name.replace(/\.pdf$/i,'').replace(/[\\/]/g,'_')||'bundle'}
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}

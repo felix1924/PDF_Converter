@@ -4,14 +4,15 @@
 """
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 from typing import Callable
 
 import pymupdf as fitz
 
-from .checkpoint import atomic_write_text
+from .outputs import free_path, label_subset, new_output, publish_text
+from .qc import missing_body, review_warnings
+from .visual import visual_markdown
 from .schema import PageResult, TextLine
 from .splitter import _safe_slug, inspect_toc
 
@@ -83,10 +84,7 @@ def export_searchable_pdf(
     if src_resolved == out_resolved:
         raise ValueError("Refusing to overwrite the original PDF. Choose a different output filename.")
 
-    output_pdf.parent.mkdir(parents=True, exist_ok=True)
-    tmp_pdf = output_pdf.with_suffix(output_pdf.suffix + ".tmp")
-    tmp_pdf.unlink(missing_ok=True)
-
+    output_pdf = free_path(output_pdf)
     by_page = {r.pdf_page: r for r in results}
     ordered_pages = sorted(by_page.keys())
 
@@ -100,6 +98,7 @@ def export_searchable_pdf(
             out_doc = fitz.open()
             for p in ordered_pages:
                 out_doc.insert_pdf(src, from_page=p - 1, to_page=p - 1)
+            label_subset(src, out_doc, ordered_pages)
             page_map = [(p, idx) for idx, p in enumerate(ordered_pages)]
 
         try:
@@ -110,14 +109,21 @@ def export_searchable_pdf(
 
                 # Leave genuine native digital pages untouched!
                 if res.engine != "native_pymupdf" and not res.error:
-                    # Strip defective pre-existing invisible OCR text EVEN when OCR finds 0 lines (e.g. drawings/photos)
-                    if res.page_kind == "scan_with_hidden_ocr":
+                    # A scan may also contain visible digital stamps, labels, links or pending
+                    # redactions. In ambiguous cases retain the old layer and only add invisible text.
+                    traces = page.get_texttrace() if res.page_kind == "scan_with_hidden_ocr" else []
+                    if (traces and all(span["type"] == 3 for span in traces)
+                            and not page.annot_xrefs() and not page.get_links() and not page.rotation):
+                        before = page.get_pixmap().digest
                         page.add_redact_annot(page.rect, fill=None)
                         page.apply_redactions(
                             images=fitz.PDF_REDACT_IMAGE_NONE,
                             graphics=fitz.PDF_REDACT_LINE_ART_NONE,
                             text=fitz.PDF_REDACT_TEXT_REMOVE,
                         )
+
+                        if page.get_pixmap().digest != before:
+                            raise ValueError(f"Visible change on PDF page {pdf_page_num}. Export stopped.")
 
                     if res.lines:
                         sx = page.rect.width / max(1, res.render_width)
@@ -131,11 +137,11 @@ def export_searchable_pdf(
                     progress_cb(step, total)
 
             # Save compactly without re-encoding original images; preserves TOC & page labels automatically on full doc
-            out_doc.save(str(tmp_pdf), garbage=3, deflate=True)
+            with new_output(output_pdf) as tmp_pdf:
+                out_doc.save(str(tmp_pdf), garbage=3, deflate=True)
         finally:
             out_doc.close()
 
-    tmp_pdf.replace(output_pdf)
     return output_pdf
 
 
@@ -159,10 +165,7 @@ def export_markdown(
         label = r.pdf_label or str(r.pdf_page)
         heading = f"## PDF page {r.pdf_page}" + (f" · {label}" if label != str(r.pdf_page) else "")
         method = ENGINE_DISPLAY.get(r.engine, r.engine)
-        note_parts = list(r.warnings)
-        if r.printed_page and r.printed_page != label and r.printed_page != str(r.pdf_page):
-            note_parts.append(f"頁內偵測印刷頁碼：{r.printed_page}（與 PDF 標籤 {label} 不同，請確認）。")
-
+        note_parts = review_warnings(r)
         if note_parts:
             flagged.append(r.pdf_page)
 
@@ -180,6 +183,10 @@ def export_markdown(
         if not body:
             body = "〔未能辨認文字，請查原頁。〕"
         parts.append(body)
+        visual = r.settings.get("visual")
+        if visual:
+            selected = {item.pdf_page for item in results_sorted}
+            parts.append(visual_markdown({**visual,"similar":[n for n in visual["similar"] if n in selected]}))
 
         section_text = "\n\n".join(parts)
         if is_full_doc:
@@ -217,6 +224,18 @@ def export_markdown(
         header_lines.extend(toc_lines)
 
     index_lines = []
+    for title, group in (
+        ("疑似劃線刪改", [r.pdf_page for r in results_sorted if r.settings.get("visual",{}).get("edits")]),
+        ("圖像補讀", [r.pdf_page for r in results_sorted if r.settings.get("visual")]),
+        ("未能辨認正文", [r.pdf_page for r in results_sorted if missing_body(r)]),
+        ("WhatsApp 截圖", [r.pdf_page for r in results_sorted if any("WhatsApp" in w for w in review_warnings(r))]),
+    ):
+        if group:
+            index_lines.append(f"### {title}（{len(group)} 頁）")
+            for i in range(0, len(group), 20):
+                index_lines.append(" · ".join(f"[{p}](#pdf-{p})" for p in group[i:i+20]))
+    if flagged:
+        index_lines.append("### 全部待覆核提示頁")
     for i in range(0, len(flagged), 20):
         index_lines.append(" · ".join(f"[{p}](#pdf-{p})" for p in flagged[i : i + 20]))
     index_body = "\n\n".join(index_lines) if index_lines else "目前沒有自動標記的覆核提示頁。"
@@ -231,7 +250,8 @@ def export_markdown(
         + index_body
         + "\n"
     )
-    atomic_write_text(output_md, full_md)
+    output_md = free_path(output_md)
+    publish_text(output_md, full_md)
     return output_md
 
 
@@ -271,7 +291,7 @@ def export_case_brief_template(
 Folio Extract Pages: 22, 30, 86-96, 366-370
 ```
 """
-    atomic_write_text(output_brief, content)
+    publish_text(output_brief, content)
     return output_brief
 
 
@@ -307,13 +327,13 @@ def split_markdown_by_bookmarks(
             continue
         fname = f"{seq:03d}_p{sec.start_page:04d}-{sec.end_page:04d}_{_safe_slug(sec.title)}.md"
         out_path = out_dir / fname
-        export_markdown(source_pdf=source_pdf, binding=binding, results=sec_results, output_md=out_path)
+        out_path = export_markdown(source_pdf=source_pdf, binding=binding, results=sec_results, output_md=out_path)
         written.append({
             "seq": seq,
             "title": sec.title,
             "start_page": sec.start_page,
             "end_page": sec.end_page,
-            "filename": fname,
+            "filename": out_path.name,
             "path": str(out_path),
         })
     return {"output_dir": str(out_dir), "count": len(written), "files": written}

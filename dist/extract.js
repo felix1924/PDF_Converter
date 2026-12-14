@@ -5,10 +5,11 @@ const base=new URL('.',import.meta.url).href;
 export function openPDF(data){
   return pdfjs.getDocument({data,cMapUrl:base+'vendor/pdf/cmaps/',cMapPacked:true,standardFontDataUrl:base+'vendor/pdf/standard_fonts/',isEvalSupported:false});
 }
-export async function renderPage(page,targetWidth,maxPixels=9500000){
-  const shape=page.getViewport({scale:1});
+export async function renderPage(page,targetWidth,maxPixels=9500000,turn=0){
+  const rotation=((page.rotate||0)+turn)%360;
+  const shape=page.getViewport({scale:1,rotation});
   const scale=Math.min(targetWidth/shape.width,Math.sqrt(maxPixels/(shape.width*shape.height)),8192/Math.max(shape.width,shape.height));
-  const viewport=page.getViewport({scale});
+  const viewport=page.getViewport({scale,rotation});
   const canvas=document.createElement('canvas');
   canvas.width=Math.ceil(viewport.width);canvas.height=Math.ceil(viewport.height);
   await page.render({canvasContext:canvas.getContext('2d'),viewport,annotationMode:pdfjs.AnnotationMode.ENABLE}).promise;
@@ -98,12 +99,17 @@ export function imageName(num){return 'pages/page-'+String(num).padStart(4,'0')+
 export function markdown(record,withImages){
   const sections=record.pages.map((p,i)=>{
     const heading='## PDF page '+(i+1)+(p.label&&p.label!==String(i+1)?' · '+p.label:'');
-    const original=record.boundDraft?'<a id="pdf-'+(i+1)+'"></a> '+(p.originalLink||''):'';
-    const section=[heading,'Extraction: '+p.method+' · '+(p.checked?'Reviewed':'Unreviewed'),p.note&&(!p.checked||record.boundDraft)?'> '+p.note:'',original,p.body||'[No transcribed text]',withImages?'![Source image, PDF page '+(i+1)+']('+imageName(i+1)+')':''].filter(Boolean).join('\n\n');
+    const original=record.boundDraft?'<a id="pdf-'+(i+1)+'"></a> '+(p.originalLink||'')+(p.printedPage?' · Printed page: `'+p.printedPage+'`':''):'';
+    const section=[heading,'Extraction: '+p.method+' · '+(p.checked?'Reviewed':'Unreviewed'),p.note&&(!p.checked||record.boundDraft)?'> '+p.note:'',original,p.body||(record.boundDraft?'\u200b':'[No transcribed text]'),withImages?'![Source image, PDF page '+(i+1)+']('+imageName(i+1)+')':''].filter(Boolean).join('\n\n');
     return record.boundDraft?'<!-- folio-page -->\n'+section:section;
   });
   const binding=record.boundDraft?draftBinding(record)+'\n\n':'';
   const end=record.boundDraft?'\n<!-- folio-pages-end -->\n\n'+reviewIndex(record.pages)+'\n':'\n';
   const queue=record.boundDraft?'\n\n[覆核提示頁索引](#review-index)':'';
+  if(record.boundDraft&&record.pages.header){
+    const count=record.pages.filter(p=>p.note&&!p.checked).length;
+    const header=record.pages.header.replace(/（[\d,]+ 頁有提示；/, '（'+count.toLocaleString('en-US')+' 頁有提示；');
+    return header+sections.join('\n\n---\n\n')+end;
+  }
   return '# '+record.name+'\n\n'+binding+'Source: '+record.name+'  \nPDF pages: '+record.pages.length+queue+'\n\n'+sections.join('\n\n---\n\n')+end;
 }

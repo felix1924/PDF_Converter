@@ -14,7 +14,7 @@ from typing import Any
 
 import pymupdf as fitz
 
-from .checkpoint import atomic_write_text
+from .outputs import free_path, label_subset, new_output, publish_text
 
 
 @dataclass
@@ -134,8 +134,7 @@ def extract_pdf_pages(
         raise ValueError("Refusing to overwrite the original PDF.")
 
     out_resolved.parent.mkdir(parents=True, exist_ok=True)
-    tmp_pdf = out_resolved.with_suffix(out_resolved.suffix + ".tmp")
-    tmp_pdf.unlink(missing_ok=True)
+    out_resolved = free_path(out_resolved)
 
     with fitz.open(str(src_resolved)) as src:
         total = len(src)
@@ -153,11 +152,12 @@ def extract_pdf_pages(
             for p in pages:
                 out_doc.insert_pdf(src, from_page=p - 1, to_page=p - 1)
                 labels_extracted.append(src[p - 1].get_label() or str(p))
-            out_doc.save(str(tmp_pdf), garbage=3, deflate=True)
+            label_subset(src, out_doc, pages)
+            with new_output(out_resolved) as tmp_pdf:
+                out_doc.save(str(tmp_pdf), garbage=3, deflate=True)
         finally:
             out_doc.close()
 
-    tmp_pdf.replace(out_resolved)
     return {
         "source_pdf": str(src_resolved),
         "output_pdf": str(out_resolved),
@@ -213,17 +213,16 @@ def split_pdf_by_bookmarks(
         for seq, sec in enumerate(chosen, 1):
             slug = _safe_slug(sec.title)
             fname = f"{seq:03d}_p{sec.start_page:04d}-{sec.end_page:04d}_{slug}.pdf"
-            out_path = out_dir / fname
-            tmp_path = out_path.with_suffix(".pdf.tmp")
-            tmp_path.unlink(missing_ok=True)
-
+            out_path = free_path(out_dir / fname)
+            fname = out_path.name
             part = fitz.open()
             try:
                 part.insert_pdf(src, from_page=sec.start_page - 1, to_page=sec.end_page - 1)
-                part.save(str(tmp_path), garbage=3, deflate=True)
+                label_subset(src, part, range(sec.start_page, sec.end_page + 1))
+                with new_output(out_path) as tmp_path:
+                    part.save(str(tmp_path), garbage=3, deflate=True)
             finally:
                 part.close()
-            tmp_path.replace(out_path)
 
             size_b = out_path.stat().st_size
             files_written.append({
@@ -245,8 +244,8 @@ def split_pdf_by_bookmarks(
                 f"| {seq} | {safe_title} | {pdf_rng} | {lbl_rng} | {sec.page_count} | `{fname}` | {size_b / 1048576:.2f} |"
             )
 
-    index_path = out_dir / "TOC_Index.md"
-    atomic_write_text(index_path, "\n".join(index_lines) + "\n")
+    index_path = free_path(out_dir / "TOC_Index.md")
+    publish_text(index_path, "\n".join(index_lines) + "\n")
     return {
         "source_pdf": str(src_resolved),
         "output_dir": str(out_dir),

@@ -12,8 +12,8 @@ export function readWorkingDraft(markdown, record, labels) {
   if (!text.includes(end)) throw Error('The working draft is incomplete.');
   const pieces = text.slice(0, text.lastIndexOf(end)).split(/^<!-- folio-page -->\n/gm).slice(1);
   if (pieces.length !== record.pdf.numPages) throw Error('Page count differs from the PDF.');
-  return pieces.map((piece, index) => {
-    const section = piece.trimEnd().replace(/\n\n---$/, '');
+  const pages = pieces.map((piece, index) => {
+    const section = index === pieces.length-1 ? piece : piece.replace(/\n\n---\n\n$/, '');
     const match = /^## PDF page (\d+)(?: · ([^\n]+))?\n\nExtraction: ([^\n]+) · (Reviewed|Unreviewed)\n\n/.exec(section);
     const label = labels?.[index] || String(index + 1);
     if (!match || Number(match[1]) !== index + 1 || (match[2] || match[1]) !== label) {
@@ -22,21 +22,49 @@ export function readWorkingDraft(markdown, record, labels) {
     const rest = section.slice(match[0].length);
     const warning = /^> ([^\n]+)\n\n/.exec(rest);
     const content = warning ? rest.slice(warning[0].length) : rest;
-    const original = /^<a id="pdf-(\d+)"><\/a>[ \t]*(\[查看原頁\]\([^\n]+\))?(?:[ \t]*·[ \t]*Printed page:[^\n]*)?\n\n/.exec(content);
+    const original = /^<a id="pdf-(\d+)"><\/a>[ \t]*(\[查看原頁\]\([^\n]+\))?(?:[ \t]*·[ \t]*Printed page:[ \t]*`?([^`\n]+)`?)?\n\n/.exec(content);
     const hasOriginal = original && Number(original[1]) === index + 1;
     return {label, method:match[3], checked:match[4]==='Reviewed',
       note:warning?.[1] || '', originalLink:hasOriginal ? original[2] || '' : '',
-      body:hasOriginal ? content.slice(original[0].length) : content};
+      printedPage:hasOriginal ? original[3] || '' : '',
+      body:(hasOriginal ? content.slice(original[0].length) : content).replace(/^\u200b$/, '')};
   });
+  // Preserve the original title, source, binding and full bookmark table.
+  pages.header = text.slice(0, text.search(/^<!-- folio-page -->\n/m));
+  return pages;
+}
+
+// Only recognize in-document page references. Never follow links supplied by OCR.
+export function visualGuide(body, current, total){
+  const text=body||'';
+  const angle=Number(text.match(/^建議順時針旋轉 (90|180|270)° 查看。$/m)?.[1]||0);
+  const peers=new Set();
+  for(const line of text.split('\n')){
+    if(!line.startsWith('相似頁候選（須分別核對）')&&!line.includes('相似頁（須獨立核對）'))continue;
+    for(const match of line.matchAll(/\[PDF (\d+)\]\(#pdf-(\d+)\)/g)){
+      const n=Number(match[1]);
+      if(match[1]===match[2]&&n>0&&n<=total&&n!==current)peers.add(n);
+    }
+  }
+  return {angle,peers:Array.from(peers).slice(0,3)};
 }
 
 export function reviewIndex(pages) {
-  const links = [];
-  for (const [index, page] of pages.entries()) {
-    if (page.note && !page.checked) links.push('['+(index+1)+'](#pdf-'+(index+1)+')');
-  }
   const lines = [];
-  for (let i=0; i<links.length; i+=20) lines.push(links.slice(i,i+20).join(' · '));
+  for(const [title, filter] of [
+    ['疑似劃線刪改', p=>p.note.includes('疑似劃線刪改')],
+    ['圖像補讀', p=>p.note.includes('圖像補讀：')],
+    ['未能辨認正文', p=>/未能辨認正文|未能辨認文字/.test(p.note+p.body.slice(0,24))],
+    ['WhatsApp 截圖', p=>p.note.includes('WhatsApp')],
+    ['全部待覆核提示頁', p=>p.note]
+  ]){
+    const links = [];
+    for(const [i,p] of pages.entries()){
+      if(!p.checked&&filter(p))links.push('['+(i+1)+'](#pdf-'+(i+1)+')');
+    }
+    if(links.length)lines.push('### '+title+'（'+links.length+' 頁）');
+    for(let i=0;i<links.length;i+=20)lines.push(links.slice(i,i+20).join(' · '));
+  }
   return '<a id="review-index"></a>\n\n## 覆核提示頁索引\n\n'
-    + (lines.join('\n\n') || '全部提示頁已標記為已覆核。');
+    + (lines.join('\n\n') || '目前沒有待覆核的提示頁。');
 }

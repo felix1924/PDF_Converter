@@ -13,13 +13,16 @@ import pymupdf as fitz
 
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding
 from .classifier import inspect_page
-from .engines import PaddleFastEngine, PaddleVLEngine, _is_oom_error, build_native_page_result, get_gpu_info
+from .engines import compare_pdf_text, PaddleFastEngine, PaddleVLEngine, _is_oom_error, build_native_page_result, get_gpu_info
 from .exporters import export_case_brief_template, export_markdown, export_searchable_pdf, split_markdown_by_bookmarks
 from .hardware import detect_hardware_profile, query_nvidia_smi
 from .qc import evaluate_page_qc
+from .outputs import export_stem, page_range
 from .schema import PageResult
 from .splitter import extract_pdf_pages, split_pdf_by_bookmarks
 from .worker import SupervisedGPUWorker
+from .visual import needs_visual, recover_visual
+from .similarity import suggest
 
 
 def estimate_robust_page_seconds(recent_durations: list[float]) -> float:
@@ -70,6 +73,16 @@ def _should_escalate_to_vlm(res: PageResult) -> bool:
     if res.warnings:
         return True
     return False
+
+
+def _check_cached_fields(source_pdf: Path, results: list[PageResult]) -> None:
+    """Apply new field checks on export without running OCR again or changing old checkpoints."""
+    pending = [r for r in results if not r.error and r.engine != "native_pymupdf"
+               and not r.settings.get("field_reference") and not r.settings.get("screenshot_checked")]
+    if pending:
+        with fitz.open(source_pdf) as doc:
+            for result in pending:
+                compare_pdf_text(result, inspect_page(doc[result.pdf_page - 1]))
 
 
 def run_conversion_job(
@@ -126,6 +139,9 @@ def run_conversion_job(
             progress_cb(event)
 
     already_done = set() if force else (store.completed_pages(mode) & set(target_pages))
+    # Upgrade compatible older pages in the isolated worker without repeating the VLM pass.
+    visual_only = {p for p in already_done if (r := store.load_page(p)) and needs_visual(r)}
+    already_done -= visual_only
     pending = [p for p in target_pages if p not in already_done]
 
     emit({
@@ -216,7 +232,14 @@ def run_conversion_job(
                             "completed": len(already_done) + processed_now,
                             "total_target": len(target_pages),
                         })
-                        w_status = primary_worker.run_page(pdf_page, mode=mode, cancel_event=cancel_event)
+                        w_status = primary_worker.run_page(pdf_page, mode="visual" if pdf_page in visual_only else mode,
+                                                           cancel_event=cancel_event)
+                        if pdf_page in visual_only and not w_status.get("ok") and not w_status.get("cancelled"):
+                            previous = store.load_page(pdf_page)
+                            if previous:
+                                previous.warnings.append("圖像補讀中斷，保留原有辨認結果，請查原頁。")
+                                store.save_page(previous)
+                                w_status = {"ok": True}
                         model_load_s += float(w_status.get("load_time_s") or 0.0)
                         vram_used = w_status.get("vram_used_mb")
 
@@ -348,15 +371,23 @@ def run_conversion_job(
     finally:
         primary_worker.close()
 
-    # Load all completed target results (supports exporting partial completed results even if cancelled!)
+    # A cancelled forced re-run must never silently import stale pages from an earlier run.
+    current = already_done.union(pending[:processed_now])
     results: list[PageResult] = []
     for p in target_pages:
+        if p not in current:
+            continue
         loaded = store.load_page(p)
+        if loaded is None and p not in failed_pages:
+            failed_pages.append(p)
         if loaded is not None:
             results.append(loaded)
 
-    stem = output_stem or source_pdf.stem
-    suffix = "" if len(target_pages) == total_doc_pages else f" (pages {len(results)})"
+    _check_cached_fields(source_pdf, results)
+    if export_md:
+        suggest(source_pdf, results)
+    stem = export_stem(output_dir, output_stem or source_pdf.stem, results, total_doc_pages,
+                       cancelled or len(results) != len(target_pages))
     out_pdf_path: Path | None = None
     out_md_path: Path | None = None
     out_brief_path: Path | None = None
@@ -367,7 +398,7 @@ def run_conversion_job(
             source_pdf=source_pdf,
             binding=binding,
             results=results,
-            output_md=output_dir / f"{stem}{suffix} - Folio.md",
+            output_md=output_dir / f"{stem} - Folio.md",
         )
         out_brief_path = export_case_brief_template(
             source_pdf=source_pdf,
@@ -382,7 +413,7 @@ def run_conversion_job(
         out_pdf_path = export_searchable_pdf(
             source_pdf=source_pdf,
             results=results,
-            output_pdf=output_dir / f"{stem}{suffix} - Searchable.pdf",
+            output_pdf=output_dir / f"{stem} - Searchable.pdf",
             progress_cb=lambda cur, tot: emit({"phase": "exporting_pdf", "completed": cur, "total_target": tot}),
         )
 
@@ -401,6 +432,8 @@ def run_conversion_job(
         "mode": mode,
         "device": use_device,
         "cancelled": cancelled,
+        "pages_spec": pages_spec,
+        "exported_pages": [r.pdf_page for r in results],
         "target_pages": len(target_pages),
         "completed_pages": len(results),
         "processed_this_run": processed_now,
@@ -421,6 +454,7 @@ def run_conversion_job(
         "output_dir": str(output_dir),
         "checkpoint_dir": str(job_dir),
     }
+    store.save_export_warnings(results)
     atomic_write_text(job_dir / "summary.json", json.dumps(summary, ensure_ascii=False, indent=2))
     emit({"phase": "cancelled" if cancelled else "completed", "summary": summary})
     return summary
@@ -455,6 +489,9 @@ def reprocess_single_page(
             fast = PaddleFastEngine(device=hw.device, dpi=hw.fast_dpi, large_page_limit=hw.fast_large_page_limit)
             result = vl.process_page_preset(page, insp, binding["document_id"], preset=preset, fast_verifier=fast)
 
+        recover_visual(page, result, engine if preset == "fast" else fast)
+    if result.engine == "paddle_fast_routed":
+        compare_pdf_text(result, insp)
     store.save_page(result)
     return result
 
@@ -476,16 +513,25 @@ def rebuild_exports_from_checkpoints(
     store = CheckpointStore(job_dir=job_dir, binding=binding, mode="vlm", settings={"rebuilt": True, "export_dir": str(output_dir)})
 
     results: list[PageResult] = []
-    for p in range(1, binding["page_count"] + 1):
+    summary_path = job_dir / "summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else {}
+    selected = parse_page_spec(summary.get("pages_spec"), binding["page_count"])
+    allowed = set(summary.get("exported_pages", selected))
+    for p in selected:
+        if p not in allowed:
+            continue
         loaded = store.load_page(p)
         if loaded is not None:
             results.append(loaded)
     if not results:
         raise RuntimeError("No completed checkpoint pages found to rebuild exports.")
 
-    stem = output_stem or source_pdf.stem
-    suffix = "" if len(results) == binding["page_count"] else f" (pages {len(results)})"
-    out_md = export_markdown(source_pdf, binding, results, output_dir / f"{stem}{suffix} - Folio.md") if export_md else None
+    _check_cached_fields(source_pdf, results)
+    if export_md:
+        suggest(source_pdf, results)
+    partial = bool(summary.get("cancelled")) or len(results) != len(selected)
+    stem = export_stem(output_dir, output_stem or source_pdf.stem, results, binding["page_count"], partial)
+    out_md = export_markdown(source_pdf, binding, results, output_dir / f"{stem} - Folio.md") if export_md else None
     out_brief = (
         export_case_brief_template(
             source_pdf,
@@ -497,13 +543,21 @@ def rebuild_exports_from_checkpoints(
         if export_md
         else None
     )
-    out_pdf = export_searchable_pdf(source_pdf, results, output_dir / f"{stem}{suffix} - Searchable.pdf") if export_pdf else None
-    return {
+    out_pdf = export_searchable_pdf(source_pdf, results, output_dir / f"{stem} - Searchable.pdf") if export_pdf else None
+    info = {
         "completed_pages": len(results),
+        "flagged_pages": sum(bool(r.warnings) for r in results),
+        "failed_pages": [r.pdf_page for r in results if r.error],
         "output_md": str(out_md) if out_md else None,
         "output_brief": str(out_brief) if out_brief else None,
         "output_pdf": str(out_pdf) if out_pdf else None,
     }
+    summary.update({key: value for key, value in info.items() if value is not None})
+    summary.update(output_dir=str(output_dir), exported_pages=[r.pdf_page for r in results],
+                   cancelled=partial, target_pages=len(selected))
+    store.save_export_warnings(results)
+    atomic_write_text(summary_path, json.dumps(summary, ensure_ascii=False, indent=2))
+    return info
 
 
 def main() -> None:
@@ -530,7 +584,9 @@ def main() -> None:
     if args.extract_only:
         if not args.pages:
             raise ValueError("--extract-only requires --pages (e.g. --pages 22,30,33,83-106)")
-        out_path = args.output_dir / f"{args.pdf.stem} - Extract.pdf"
+        with fitz.open(args.pdf) as source:
+            chosen = parse_page_spec(args.pages, len(source))
+        out_path = args.output_dir / f"{args.pdf.stem} - Extract (p{page_range(chosen)}).pdf"
         info = extract_pdf_pages(args.pdf, args.pages, out_path)
         print(f"Extracted {info['page_count']} pages ({info['size_bytes'] / 1048576:.2f} MB) -> {info['output_pdf']}", flush=True)
         return
@@ -552,6 +608,8 @@ def main() -> None:
             )
         elif phase == "completed":
             s = ev["summary"]
+            if s["failed_pages"]:
+                print(f"INCOMPLETE. Failed pages: {s['failed_pages']}")
             print(
                 f"\nDone in {s['total_s']}s (model load: {s['model_load_s']}s, processing: {s['processing_s']}s)\n"
                 f"PDF: {s['output_pdf']}\nMD:  {s['output_md']}",

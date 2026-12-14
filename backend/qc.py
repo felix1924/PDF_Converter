@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections import Counter
 
 from .schema import PageResult
 
@@ -16,8 +18,88 @@ MALFORMED_MONEY = re.compile(
 )
 HTML_TABLE_RE = re.compile(r"<table\b", re.IGNORECASE)
 REPEATED_CELL_RE = re.compile(r"(<td[^>]*>[^<]{0,20}</td>)\1{12,}", re.IGNORECASE)
-MONEY_TOKEN_RE = re.compile(r"(?<![\d.,])(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2}(?![\d.,]\d)")
-PERCENT_TOKEN_RE = re.compile(r"(?<![\d.])\.?\d+(?:\.\d+)?%")
+_NUMBER = r"(?:\d{1,3}(?:,\d{3})+|\d+)"
+_MONTH = (r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?"
+          r"|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?")
+_FIELDS = {
+    "金額": re.compile(
+        rf"(?<![A-Za-z0-9.,])(?:\([ \t]*)?[+\-]?[ \t]*(?:(?:HK\$|US\$|HKD|USD|\$|港幣)[ \t]*[+\-]?[ \t]*{_NUMBER}(?:\.\d+)?"
+        rf"|{_NUMBER}\.\d{{2}}(?!\d|[ \t]*%|[./]\d)|{_NUMBER}(?:\.\d+)?[ \t]*元)(?:[ \t]*\))?", re.I),
+    "百分比": re.compile(r"(?<![\d.])[+\-]?(?:\d+(?:\.\d+)?|\.\d+)\s*%"),
+    "日期": re.compile(
+        rf"(?<!\d)(?:(?:\d{{1,2}}[./-]\d{{1,2}}[./-](?:\d{{4}}|\d{{2}})|\d{{4}}[./-]\d{{1,2}}[./-]\d{{1,2}})|\d{{2,4}}年\s*\d{{1,2}}月\s*\d{{1,2}}日"
+        rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+(?:day of )?{_MONTH},?\s+\d{{4}}|{_MONTH}\s+\d{{1,2}},?\s+\d{{4}})(?!\d)", re.I),
+    "期限": re.compile(r"(?<!\d)(?:\d+|[一二三四五六七八九十百兩]+)\s*(?:(?:business |working |calendar )?(?:hours?|days?|weeks?|months?|years?)\b|工作天|工作日|小時|星期|個月|天|週|日內)", re.I),
+    "否定詞": re.compile(r"\b(?:not|no(?![.:\s]*\d|[.:])|never|without|neither|nor|cannot|denies|denied)\b|n['’]t\b|不得|並非|否認|沒有|毋須|不|未|無", re.I),
+    "當事人名稱": re.compile(
+        r"\b[A-Z][A-Za-z0-9&.'-]*(?:[ \t]+(?:[A-Z0-9][A-Za-z0-9&.'-]*|&|\(HK\))){0,7}[ \t]+(?:Limited|LIMITED|Ltd|LTD)\b"
+        r"|[\u3400-\u9fff]{2,20}有限公司"
+        r"|(?i:(?:plaintiff|defendant|claimant|respondent|applicant|原告人?|被告人?|申請人|答辯人)[ \t]*:[ \t]*[^\n,，;；|]{2,60})"),
+}
+
+
+def _fields(text: str) -> dict[str, Counter]:
+    text = unicodedata.normalize("NFKC", text or "").replace("−", "-")
+    text = re.sub(r"<[^>]+>", " ", text)
+    # OCR often wraps ordinal suffixes as LaTeX. Normalize only the comparison copy.
+    text = re.sub(r"\$?\s*(\d{1,2})\s*\$?\s*\^\{(st|nd|rd|th)\}\s*\$?", r" \1\2 ", text)
+    values = {}
+    for name, pattern in _FIELDS.items():
+        tokens = Counter()
+        for match in pattern.finditer(text):
+            token = re.sub(r"\s+", " ", match.group().strip())
+            if name in ("金額", "百分比", "期限"):
+                token = token.replace(" ", "")
+            if name == "日期":
+                token = re.sub(r"(?<=\d)(?:st|nd|rd|th)\b|[,.](?= )", "", token, flags=re.I)
+            tokens[token.casefold()] += 1
+        values[name] = tokens
+    return values
+
+
+def needs_reference(text: str) -> bool:
+    return any(_fields(text).values())
+
+
+def _describe(values: Counter) -> str:
+    return " / ".join(value + (f" ×{n}" if n > 1 else "")
+                      for value, n in list(values.items())[:4]) or "無"
+
+
+def cross_check_numbers(primary_text: str, reference_text: str, source: str = "逐行 OCR") -> list[str]:
+    """Compare both directions, including repetitions. Neither reading is a correction."""
+    left, right = _fields(primary_text), _fields(reference_text)
+    notes = []
+    for name, values in left.items():
+        other = right[name]
+        if values != other:
+            prefix = "數值" if name in ("金額", "百分比") else "法律欄位"
+            notes.append(f"{prefix}交叉核對提示（{name}）：正文獨有「{_describe(values-other)}」，"
+                         f"{source}獨有「{_describe(other-values)}」，請核對原頁。")
+    return notes
+
+
+def missing_body(result: PageResult) -> bool:
+    return not re.sub(r"<!--.*?-->|<[^>]+>|!\[[^\]]*\]\([^)]*\)|[\s|:_*-]", "", result.markdown or "", flags=re.S)
+
+
+def needs_screenshot_pass(result: PageResult) -> bool:
+    return (result.engine.startswith("paddleocr_vl") and not result.settings.get("screenshot_checked")
+            and bool(re.search(r"whats\s*app", result.plain_text, re.I))
+            and len(re.sub(r"\s+", "", result.markdown)) < 120)
+
+
+def review_warnings(result: PageResult) -> list[str]:
+    """Apply export-time checks to new and legacy checkpoints alike."""
+    notes = list(result.warnings)
+    if missing_body(result):
+        notes.append("此頁未能辨認正文，頁首頁尾可能仍有文字，請查原頁。")
+    if needs_screenshot_pass(result):
+        notes.append("WhatsApp 截圖可能漏讀訊息，請以逐行 OCR 重跑並核對原頁。")
+    label = result.pdf_label or str(result.pdf_page)
+    if result.printed_page and result.printed_page not in (label, str(result.pdf_page)):
+        notes.append(f"頁內偵測印刷頁碼：{result.printed_page}（與 PDF 標籤 {label} 不同，請確認）。")
+    return list(dict.fromkeys(notes))
 
 
 def needs_high_dpi_recheck(result: PageResult) -> bool:
@@ -30,35 +112,6 @@ def needs_high_dpi_recheck(result: PageResult) -> bool:
     if LONG_MERGED_ENGLISH.search(text):
         return True
     return False
-
-
-def cross_check_numbers(primary_text: str, reference_text: str) -> list[str]:
-    """Compare monetary amounts and percentages between two OCR engines; return discrepancy advisories."""
-    notes: list[str] = []
-    p_money = set(MONEY_TOKEN_RE.findall(primary_text or ""))
-    r_money = set(MONEY_TOKEN_RE.findall(reference_text or ""))
-    diff_r_money = sorted(r_money - p_money)
-    diff_p_money = sorted(p_money - r_money)
-    if diff_r_money and (p_money or len(diff_r_money) >= 1):
-        notes.append(
-            "數值交叉核對提示（金額）：300 DPI 輔助引擎讀出 "
-            + " / ".join(diff_r_money[:4])
-            + (f"（主引擎為 {' / '.join(diff_p_money[:4])}）" if diff_p_money else "（主引擎未見相符讀數）")
-            + "，請核對原頁。"
-        )
-
-    p_pct = set(PERCENT_TOKEN_RE.findall(primary_text or ""))
-    r_pct = set(PERCENT_TOKEN_RE.findall(reference_text or ""))
-    if p_pct != r_pct and (p_pct or r_pct):
-        only_p = sorted(p_pct - r_pct)
-        only_r = sorted(r_pct - p_pct)
-        if only_p or only_r:
-            p_desc = " / ".join(sorted(p_pct)) or "無"
-            r_desc = " / ".join(sorted(r_pct)) or "無"
-            notes.append(
-                f"數值交叉核對提示（百分比）：主引擎讀出「{p_desc}」vs 300 DPI 輔助引擎讀出「{r_desc}」，請核對原頁。"
-            )
-    return notes
 
 
 def detect_language_profile(text: str, has_table: bool = False) -> str:

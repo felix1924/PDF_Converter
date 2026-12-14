@@ -16,3 +16,4 @@ paddleocr>=3.3.0,<4.0
 pymupdf>=1.24.0
 numpy>=1.26.0
 pillow>=10.0.0
+opencv-contrib-python>=4.8,<5

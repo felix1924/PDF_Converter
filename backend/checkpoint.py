@@ -15,6 +15,7 @@ import pymupdf as fitz
 
 from . import SCHEMA_VERSION
 from .schema import PageResult
+from .qc import needs_screenshot_pass, review_warnings
 
 
 def compute_pdf_binding(pdf_path: Path) -> dict[str, Any]:
@@ -94,6 +95,8 @@ class CheckpointStore:
                 raise RuntimeError(
                     f"Checkpoint folder {self.job_dir} belongs to a different PDF. Choose a new output/job folder."
                 )
+            if any(k in self.settings for k in ("worker_kind", "preset", "rebuilt")):
+                return
             existing["last_mode"] = self.mode
             existing["last_settings"] = self.settings
             atomic_write_text(self.manifest_path, json.dumps(existing, ensure_ascii=False, indent=2))
@@ -117,19 +120,23 @@ class CheckpointStore:
             data = json.loads(path.read_text(encoding="utf-8"))
             if data.get("schema_version") != SCHEMA_VERSION:
                 return None
-            return PageResult.from_dict(data)
+            result = PageResult.from_dict(data)
+            if result.pdf_page != pdf_page or result.document_id != self.binding["document_id"]:
+                return None
+            result.warnings = review_warnings(result)
+            return result
         except Exception:
             return None
 
     def is_compatible(self, result: PageResult | None, required_mode: str) -> bool:
-        if result is None or result.error:
+        if result is None or result.error or needs_screenshot_pass(result):
             return False
         if result.engine == "native_pymupdf":
             return True
         if required_mode == "vlm":
             s = result.settings or {}
             return result.engine in ("paddleocr_vl", "paddleocr_vl_tiled") or (
-                result.engine == "paddle_fast_routed" and bool(s.get("vlm_fallback") or s.get("invoice_ink_recovery"))
+                result.engine == "paddle_fast_routed" and bool(s.get("vlm_fallback") or s.get("invoice_ink_recovery") or s.get("screenshot_recovery"))
             )
         if required_mode == "hybrid":
             return result.engine in ("paddleocr_vl", "paddleocr_vl_tiled", "paddle_fast_routed")
@@ -138,6 +145,7 @@ class CheckpointStore:
         return False
 
     def save_page(self, result: PageResult) -> None:
+        result.warnings = review_warnings(result)
         atomic_write_text(
             self.page_path(result.pdf_page),
             json.dumps(result.to_dict(), ensure_ascii=False, indent=2),
@@ -174,10 +182,19 @@ class CheckpointStore:
         with self.timing_log_path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
+    def save_export_warnings(self, results: list[PageResult]) -> None:
+        # Keep the latest export scope and advisory checks separate from the raw OCR.
+        notes = {str(r.pdf_page): review_warnings(r) for r in results}
+        atomic_write_text(self.job_dir / "review.json", json.dumps(notes, ensure_ascii=False))
+
     def summarize_flagged(self) -> dict[str, Any]:
         """Scan completed page checkpoints and group flagged pages into plain-language categories."""
         categories: dict[str, list[dict[str, Any]]] = {
             "amounts": [],
+            "legal_fields": [],
+            "revisions": [],
+            "visual": [],
+            "screenshots": [],
             "invoice_recovery": [],
             "watchdog_fallback": [],
             "tables": [],
@@ -186,13 +203,19 @@ class CheckpointStore:
             "other": [],
         }
         all_items: list[dict[str, Any]] = []
+        view = self.job_dir / "review.json"
+        snapshot = json.loads(view.read_text(encoding="utf-8")) if view.exists() else None
+        exported = view.stat().st_mtime_ns if snapshot is not None else 0
         if self.pages_dir.exists():
             for path in sorted(self.pages_dir.glob("page_*.json")):
                 try:
                     d = json.loads(path.read_text(encoding="utf-8"))
+                    if snapshot is not None and path.stat().st_mtime_ns <= exported:
+                        warns = snapshot.get(str(d["pdf_page"]), [])
+                    else:
+                        warns = review_warnings(PageResult.from_dict(d))
                 except Exception:
                     continue
-                warns = d.get("warnings") or []
                 if not warns:
                     continue
                 item = {
@@ -204,15 +227,23 @@ class CheckpointStore:
                 }
                 all_items.append(item)
                 joined = " ".join(warns)
-                if "異常金額或百分比" in joined or "數值交叉核對" in joined:
+                if "疑似劃線刪改" in joined:
+                    categories["revisions"].append(item)
+                elif "圖像補讀" in joined:
+                    categories["visual"].append(item)
+                elif "異常金額或百分比" in joined or "數值交叉核對" in joined:
                     categories["amounts"].append(item)
+                elif "法律欄位交叉核對" in joined:
+                    categories["legal_fields"].append(item)
+                elif "WhatsApp" in joined:
+                    categories["screenshots"].append(item)
                 elif "手寫發票" in joined or "遺漏大面積墨跡" in joined:
                     categories["invoice_recovery"].append(item)
                 elif "逾時" in joined or "記憶體不足" in joined or "降級" in joined:
                     categories["watchdog_fallback"].append(item)
                 elif "表格重複" in joined or "2×2 切片" in joined:
                     categories["tables"].append(item)
-                elif "文字極少" in joined:
+                elif "文字極少" in joined or "未能辨認正文" in joined:
                     categories["blank_or_image"].append(item)
                 elif "簡體字元" in joined:
                     categories["simplified_chinese"].append(item)

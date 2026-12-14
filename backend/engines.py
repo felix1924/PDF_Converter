@@ -28,6 +28,9 @@ from .qc import (
     detect_language_profile,
     evaluate_page_qc,
     needs_high_dpi_recheck,
+    needs_reference,
+    needs_screenshot_pass,
+    missing_body,
 )
 from .schema import LayoutBlock, PageResult, TextLine
 
@@ -695,9 +698,13 @@ class PaddleVLEngine:
         t0 = time.perf_counter()
         result = self._run_vlm_pass(page, insp, document_id, self.dpi, self.max_side, t0)
 
+        if needs_screenshot_pass(result):
+            return self._verify(page, insp, result, fast_verifier, t0)
+
         # Completeness safeguard: automatically retry dense A3 pages with 2x2 tiling
         if insp.is_large_page and not check_vlm_completeness(result):
-            return self._process_a3_tiled(page, insp, document_id, t0, prior_timings=result.timings)
+            tiled = self._process_a3_tiled(page, insp, document_id, t0, prior_timings=result.timings)
+            return self._verify(page, insp, tiled, fast_verifier, t0, auto_verify_flagged)
 
         # Handwritten invoice / receipt recovery: if PP-DocLayoutV2 skipped large paper ink body,
         # run 300 DPI line-by-line Fast OCR (~1.2s) and adopt it when it recovers substantial text.
@@ -726,6 +733,7 @@ class PaddleVLEngine:
                         "此頁疑為手寫發票／單據或特殊表格（主版面引擎遺漏大面積墨跡），已自動改用高解析度逐行引擎補讀；手寫金額與項目請核對原頁。",
                     )
                     rec_res.warnings = list(dict.fromkeys(rec_res.warnings))
+                    compare_pdf_text(rec_res, insp)
                     return rec_res
                 result.timings["ink_recovery_check_s"] = rec_s
             except Exception:
@@ -749,21 +757,54 @@ class PaddleVLEngine:
             except Exception:
                 result.timings["recheck_300dpi_s"] = round(time.perf_counter() - t_re, 2)
 
-            # If a numeric/percentage anomaly STILL remains, run lightweight 300 DPI Fast cross-check
-            if needs_high_dpi_recheck(result) and fast_verifier is not None:
-                t_cc = time.perf_counter()
+        return self._verify(page, insp, result, fast_verifier, t0, auto_verify_flagged)
+
+    def _verify(self, page, insp, result, fast, started, auto=True):
+        t_check = time.perf_counter()
+        if needs_screenshot_pass(result) and fast is not None:
+            # A chat screenshot can be one large "image" surrounded by readable browser chrome.
+            try:
+                recovered = fast.process_page(page, insp, result.document_id)
+                body = [line.text for line in recovered.lines
+                        if 0.12 < (line.bbox[1] + line.bbox[3]) / (2 * max(1, recovered.render_height)) < 0.94]
+                if not recovered.error and any(re.search(r"[\w\u3400-\u9fff]{3}", s) for s in body):
+                    recovered.printed_page = result.printed_page or recovered.printed_page
+                    recovered.settings["screenshot_recovery"] = True
+                    recovered.timings = dict(result.timings)
+                    recovered.warnings.extend(result.warnings)
+                    if not missing_body(result):
+                        sx = recovered.render_width / max(1, result.render_width)
+                        sy = recovered.render_height / max(1, result.render_height)
+                        for line in result.lines:
+                            if line.text and line.text not in recovered.plain_text:
+                                x0, y0, x1, y1 = line.bbox
+                                recovered.lines.append(TextLine(line.text, [x0*sx, y0*sy, x1*sx, y1*sy]))
+                        recovered.plain_text = result.plain_text + "\n" + recovered.plain_text
+                        recovered.markdown = result.markdown + "\n\n**〔截圖逐行補讀，可能重複〕**\n\n" + recovered.markdown
+                    recovered.warnings.insert(0, "WhatsApp 截圖已逐行補讀，請核對訊息、數量、時間及發送者。")
+                    result = recovered
+                else:
+                    result.warnings.append("WhatsApp 截圖未能確認訊息正文，請查原頁。")
+                result.settings["screenshot_checked"] = True
+            except Exception:
+                result.warnings.append("WhatsApp 截圖補讀失敗，請查原頁。")
+            result.timings["screenshot_s"] = round(time.perf_counter() - t_check, 2)
+        elif auto and not missing_body(result):
+            if (fast is not None and not result.is_large_page and
+                    (needs_high_dpi_recheck(result) or
+                     (not needs_reference(insp.native_text) and needs_reference(result.markdown)))):
                 try:
-                    ref = fast_verifier.process_page(page, insp, document_id)
-                    diff_notes = cross_check_numbers(result.plain_text, ref.plain_text)
-                    if diff_notes:
-                        result.warnings = list(dict.fromkeys(result.warnings + diff_notes))
+                    ref = fast.process_page(page, insp, result.document_id)
+                    result.warnings.extend(cross_check_numbers(result.markdown, ref.plain_text))
+                    result.settings["field_reference"] = "fast"
                 except Exception:
-                    pass
-                result.timings["crosscheck_s"] = round(time.perf_counter() - t_cc, 2)
-
-            result.duration_s = round(time.perf_counter() - t0, 2)
-            result.timings["total_s"] = result.duration_s
-
+                    result.warnings.append("逐行 OCR 交叉核對失敗，請查原頁。")
+                    compare_pdf_text(result, insp)
+            else:
+                compare_pdf_text(result, insp)
+            result.timings["crosscheck_s"] = round(time.perf_counter() - t_check, 2)
+        result.duration_s = round(time.perf_counter() - started, 2)
+        result.timings["total_s"] = result.duration_s
         return result
 
     def process_page_preset(
@@ -777,17 +818,20 @@ class PaddleVLEngine:
         """Explicit single-page reprocessing preset triggered from Folio Review pane or CLI."""
         t0 = time.perf_counter()
         if preset == "vlm_tiled":
-            return self._process_a3_tiled(page, insp, document_id, t0)
+            res = self._process_a3_tiled(page, insp, document_id, t0)
+            return self._verify(page, insp, res, fast_verifier, t0)
         if preset == "vlm_300dpi":
             res = self._run_vlm_pass(page, insp, document_id, dpi=300, max_side=min(3200, max(self.max_side, 2800)), t0=t0)
-            if needs_high_dpi_recheck(res) and fast_verifier is not None:
-                try:
-                    ref = fast_verifier.process_page(page, insp, document_id)
-                    res.warnings = list(dict.fromkeys(res.warnings + cross_check_numbers(res.plain_text, ref.plain_text)))
-                except Exception:
-                    pass
-            return res
+            return self._verify(page, insp, res, fast_verifier, t0)
         return self.process_page(page, insp, document_id, auto_verify_flagged=True, fast_verifier=fast_verifier)
+
+
+def compare_pdf_text(result: PageResult, insp: PageInspection) -> None:
+    if result.settings.get("screenshot_recovery"):
+        return  # Browser chrome, timestamps and battery levels are not legal terms.
+    if insp.native_text.strip() and not missing_body(result) and not result.settings.get("field_reference"):
+        result.warnings.extend(cross_check_numbers(result.markdown, insp.native_text, "PDF 文字層"))
+        result.settings["field_reference"] = "pdf"
 
 
 class PaddleFastEngine:

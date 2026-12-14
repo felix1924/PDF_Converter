@@ -7,6 +7,18 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
+## Reviewing a draft in 0.6.0
+
+For scans with missing or sparse text, the local worker tries rotated crops and a low-contrast pass when appropriate. **Visual review** lists affected pages. **Possible strikeouts** flags suspected marks across decimal readings. Search candidates appear separately in Markdown and do not replace the original PDF text. Missing-body alerts remain until reviewed.
+
+When **Compare PDF** appears, select a suggested page to see both images side by side. Click either preview to zoom and rotate each pane independently. Check signatures, handwritten changes and revision letters on each page. Similarity can reflect a shared template. No text is copied from a suggested match.
+
+Open the **original** PDF and select **Open working draft**. Choose a group near **Next flagged page**. Start with missing text, then check screenshots and fallbacks. The legal and numeric group compares readings including the existing PDF text layer, which may itself contain OCR errors. Fields are matched by pattern and frequency. Always verify material figures, names and quoted passages against the original image.
+
+Use **Download .md** in Review to keep manual edits and review marks before closing. **Update Searchable .pdf** uses OCR checkpoints only. It creates a separate PDF and leaves the Markdown alone. A mixed page may retain older invisible text to protect visible stamps or annotations.
+
+Partial outputs carry page ranges or an **INCOMPLETE** marker. Repeat exports receive a version suffix. A full bound draft is needed to reopen all pages in Review.
+
 ## Quick Start (No Programming Background Needed)
 
 1. Double-click **[start_folio_gpu.bat](start_folio_gpu.bat)** (keep the black window open in the background; your browser will open Folio at [http://127.0.0.1:8765/](http://127.0.0.1:8765/)).

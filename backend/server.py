@@ -23,6 +23,7 @@ from . import __version__
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding
 from .engines import get_gpu_info
 from .exporters import ENGINE_DISPLAY
+from .visual import visual_markdown
 from .runner import rebuild_exports_from_checkpoints, reprocess_single_page, run_conversion_job
 from .splitter import extract_pdf_pages, inspect_toc, split_pdf_by_bookmarks
 
@@ -246,10 +247,15 @@ class JobManager:
                 )
                 output_dir = Path(export_dir_str) if export_dir_str else ckpt_dir.parent.parent
                 if summary:
+                    if "exported_pages" in summary:
+                        total_pages = int(summary["target_pages"])
+                        done_count = len(summary["exported_pages"])
                     all_done = total_pages > 0 and done_count >= total_pages
                     status = "completed" if (all_done and not summary.get("cancelled")) else "cancelled"
                     flagged = int(summary.get("flagged_pages") or 0)
                     failed = list(summary.get("failed_pages") or [])
+                    if failed and status == "completed":
+                        status = "failed"
                 else:
                     status = "completed" if (total_pages > 0 and done_count >= total_pages) else "cancelled"
                     flagged, failed = 0, []
@@ -261,7 +267,7 @@ class JobManager:
                     checkpoint_dir=ckpt_dir,
                     filename=binding.get("filename") or pdf_path.name,
                     mode=manifest.get("last_mode") or "vlm",
-                    pages_spec=None,
+                    pages_spec=(summary or {}).get("pages_spec"),
                     export_pdf=True,
                     export_md=True,
                     status=status,
@@ -298,6 +304,7 @@ class JobManager:
                 "method": ENGINE_DISPLAY.get(res.engine, res.engine),
                 "duration_s": res.duration_s,
                 "markdown": res.markdown,
+                "visual": visual_markdown(res.settings.get("visual")),
                 "warnings": res.warnings,
             }
 
@@ -316,10 +323,11 @@ class JobManager:
             )
             if job.summary is None:
                 job.summary = {}
-            if info.get("output_md"):
-                job.summary["output_md"] = info["output_md"]
-            if info.get("output_pdf"):
-                job.summary["output_pdf"] = info["output_pdf"]
+            job.summary.update({key: value for key, value in info.items() if value is not None})
+            job.warnings_count = info["flagged_pages"]
+            job.failed_pages = info["failed_pages"]
+            if not job.summary.get("cancelled") and job.completed == job.total_target:
+                job.status = job.phase = "failed" if job.failed_pages else "completed"
             return info
 
     def list_jobs(self) -> list[dict[str, Any]]:
@@ -433,7 +441,9 @@ class JobManager:
                     checkpoint_dir=state.resolved_checkpoint_dir(),
                 )
                 state.summary = summary
-                state.status = "cancelled" if summary.get("cancelled") else "completed"
+                state.warnings_count = summary["flagged_pages"]
+                state.failed_pages = summary["failed_pages"]
+                state.status = "cancelled" if summary.get("cancelled") else ("failed" if state.failed_pages else "completed")
                 state.phase = state.status
             except Exception as exc:
                 state.error = f"{type(exc).__name__}: {exc}"
@@ -560,9 +570,6 @@ def make_handler(manager: JobManager, dist_dir: Path):
                     self._send_json({"error": "Job not found"}, status=404)
                     return
                 ckpt_dir = job.resolved_checkpoint_dir()
-                if not ckpt_dir.exists():
-                    matches = list((job.output_dir / "_checkpoint").glob("*")) if (job.output_dir / "_checkpoint").exists() else []
-                    ckpt_dir = matches[0] if matches else ckpt_dir
                 # Construct lightweight view without modifying manifest
                 dummy = object.__new__(CheckpointStore)
                 dummy.job_dir = ckpt_dir
@@ -582,9 +589,6 @@ def make_handler(manager: JobManager, dist_dir: Path):
                     self._send_json({"error": "Job not found"}, status=404)
                     return
                 ckpt_dir = job.resolved_checkpoint_dir()
-                if not ckpt_dir.exists():
-                    matches = list((job.output_dir / "_checkpoint").glob("*")) if (job.output_dir / "_checkpoint").exists() else []
-                    ckpt_dir = matches[0] if matches else ckpt_dir
                 dummy = object.__new__(CheckpointStore)
                 dummy.job_dir = ckpt_dir
                 dummy.pages_dir = ckpt_dir / "pages"
@@ -744,7 +748,7 @@ def make_handler(manager: JobManager, dist_dir: Path):
                     out_dir = manager.jobs_root / "_extracts"
                     out_dir.mkdir(parents=True, exist_ok=True)
                     out_pdf = out_dir / f"{pdf_path.stem}_extract_{uuid.uuid4().hex[:6]}.pdf"
-                    extract_pdf_pages(pdf_path, pages_spec, out_pdf)
+                    out_pdf = Path(extract_pdf_pages(pdf_path, pages_spec, out_pdf)["output_pdf"])
                     self._send_file(out_pdf, download_name=f"{pdf_path.stem} - Gemini Extract.pdf")
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=400)
@@ -780,7 +784,7 @@ def make_handler(manager: JobManager, dist_dir: Path):
                     extract_dir = job.output_dir / "extracts"
                     extract_dir.mkdir(parents=True, exist_ok=True)
                     out_pdf = extract_dir / f"{Path(job.filename).stem}_extract_{uuid.uuid4().hex[:6]}.pdf"
-                    extract_pdf_pages(job.pdf_path, pages_spec, out_pdf)
+                    out_pdf = Path(extract_pdf_pages(job.pdf_path, pages_spec, out_pdf)["output_pdf"])
                     self._send_file(out_pdf, download_name=f"{Path(job.filename).stem} - Extract.pdf")
                 except Exception as exc:
                     self._send_json({"error": str(exc)}, status=400)
