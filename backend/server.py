@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding
+from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding, file_sha256
 from .coverage import alternative, export_text
 from .engines import get_gpu_info
 from .exporters import ENGINE_DISPLAY
@@ -751,10 +751,14 @@ def make_handler(manager: JobManager, dist_dir: Path):
                 internal_job_dir = manager.jobs_root / binding["document_id"]
                 internal_job_dir.mkdir(parents=True, exist_ok=True)
                 stable_pdf = internal_job_dir / filename
-                if not stable_pdf.exists() or stable_pdf.stat().st_size != temp_upload.stat().st_size:
+                if not stable_pdf.exists():
                     temp_upload.replace(stable_pdf)
                 else:
                     temp_upload.unlink(missing_ok=True)
+                    if file_sha256(stable_pdf) != binding["sha256"]:
+                        self._send_json({"error": "A different PDF version already uses this file ID. "
+                                                  "Choose the original PDF or use a separate job folder."}, status=409)
+                        return
 
                 export_dir = manager.resolve_export_dir(binding["document_id"], req_output_dir)
                 ckpt_dir = manager.internal_checkpoint_dir(binding["document_id"])

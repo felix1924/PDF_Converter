@@ -1,4 +1,5 @@
 """All handover fixtures are synthetic and local."""
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -7,7 +8,8 @@ from zipfile import ZipFile
 
 import pymupdf as fitz
 
-from backend.checkpoint import compute_pdf_binding
+from backend.checkpoint import CheckpointStore, compute_pdf_binding
+from backend.verify import check_progress, check_source
 from backend.exporters import export_markdown
 from backend.handover import automatic_handover, create_handover
 from backend.schema import PageResult
@@ -61,6 +63,56 @@ class HandoverTests(unittest.TestCase):
         again = automatic_handover(self.pdf, self.md)
         for key in ["output_handover", "output_transcript"]:
             self.assertNotEqual(info[key], again[key])
+
+    def test_source_and_unverified_log(self):
+        create_handover(self.pdf, self.text, self.zip)
+        with ZipFile(self.zip) as z:
+            manifest = json.loads(z.read("05 Source.json"))
+            log = z.read("06 Review log.jsonl").decode()
+        self.assertFalse(manifest["legacy_origin"])
+        self.assertTrue(check_source(self.pdf, manifest)["same_pdf"])
+        manifest["labels"][1] = "other"
+        self.assertEqual(check_source(self.pdf, manifest)["changed_labels"][0]["pdf_page"], 2)
+        self.assertEqual(check_progress(log, log, 3)["p1_without_full_review"], [1])
+        rows = [json.loads(line) for line in log.splitlines()]
+        def saved():
+            return "\n".join(json.dumps(r) for r in rows)
+        rows[0]["status"] = "full"
+        with self.assertRaises(ValueError):
+            check_progress(log, saved(), 3)
+        rows[0].update(status="partial", scope="foot", source="part 1", observation="initials")
+        self.assertEqual(check_progress(log, saved(), 3)["p1_without_full_review"], [1])
+        rows[0].update(status="full", scope="entire page")
+        self.assertEqual(check_progress(log, saved(), 3)["p1_without_full_review"], [])
+        rows[0]["pdf_page"] = 2
+        with self.assertRaises(ValueError):
+            check_progress(log, saved(), 3)
+
+    def test_same_id_and_size_do_not_bypass_source_check(self):
+        other = self.folder / "second.pdf"
+        content = self.pdf.read_bytes()
+        self.assertTrue(content.startswith(b"%PDF-"))
+        other.write_bytes(content[:5] + (b"1.6" if content[5:8] != b"1.6" else b"1.7") + content[8:])
+        changed = compute_pdf_binding(other)
+        self.assertEqual(changed["folio_binding"], self.binding["folio_binding"])
+        self.assertNotEqual(changed["sha256"], self.binding["sha256"])
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            create_handover(other, self.text, self.zip)
+        store = self.folder / "cache"
+        CheckpointStore(store, self.binding, "vlm", {})
+        with self.assertRaises(RuntimeError):
+            CheckpointStore(store, changed, "vlm", {})
+
+    def test_legacy_table_gap_gets_image_and_provenance_note(self):
+        legacy = self.text.replace(f"<!-- folio-sha256 {self.binding['sha256']} -->", "")
+        table = "| Item | Amount |\n|---|---|\n| A | |\n| B | |\n| C | |"
+        create_handover(self.pdf, legacy.replace("Third entry", table), self.zip)
+        with ZipFile(self.zip) as z:
+            self.assertTrue(json.loads(z.read("05 Source.json"))["legacy_origin"])
+            body = z.read("02 Transcript.md").decode()
+            self.assertIn("金額欄空白", body)
+            self.assertIn("## PDF 3 · A-10 · P1", body)
+            self.assertIn(table, body)
 
     def test_reject_mismatched_incomplete_and_damaged_drafts(self):
         for token in (self.binding["folio_binding"], "## PDF page 2", "A-10",

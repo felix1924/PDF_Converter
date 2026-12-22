@@ -4,6 +4,22 @@ export function draftBinding(record) {
   return '<!-- folio-draft-v1 ' + record.size + ' ' + ids.join('/') + ' -->';
 }
 
+// Check a manually opened v0.9 draft before accepting edits. Older drafts
+// still undergo ID, length, page count, ordering and label checks below.
+export async function verifyDraftSource(markdown, record) {
+  const header = markdown.split('<!-- folio-page -->', 1)[0];
+  const markers = header.split(/\r?\n/).filter(s => s.startsWith('<!-- folio-sha256'));
+  if(!markers.length)return false;
+  const hash = markers[0].match(/^<!-- folio-sha256 ([a-f0-9]{64}) -->$/);
+  if(!hash || markers.length!==1)throw Error('Invalid PDF version marker.');
+  if(!record.sha256){
+    const digest=await crypto.subtle.digest('SHA-256',await record.file.arrayBuffer());
+    record.sha256=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  }
+  if(record.sha256!==hash[1])throw Error('PDF version mismatch. Open the original PDF used for this draft.');
+  return true;
+}
+
 export function readingBlock(text) {
   if(!text)return '';
   return '<!-- folio-reading -->\n**快速補讀候選（未核對，非正文）**\n\n'

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {readWorkingDraft,visualGuide} from '../dist/working-draft.js';
+import {readWorkingDraft,visualGuide,verifyDraftSource} from '../dist/working-draft.js';
 
 // Only the serializer is used here. No PDF rendering is required in Node.
 globalThis.DOMMatrix ??= class {};
@@ -14,6 +14,11 @@ const original=header+[1,2].map(n=>[
   'Text '+n
 ].join('\n\n')).join('\n\n---\n\n')+'\n<!-- folio-pages-end -->\n';
 const labels=['A-1','A-2'];
+const source={file:new Blob(['abc'])};
+const marker='<!-- folio-sha256 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad -->\n';
+assert.equal(await verifyDraftSource(original,source),false);
+assert.equal(await verifyDraftSource(marker+original,source),true);
+await assert.rejects(verifyDraftSource(marker+original,{file:new Blob(['def'])}),/version mismatch/);
 record.pages=readWorkingDraft(original,record,labels);
 record.pages[0].checked=true;
 record.pages[0].body='Edited\n\n多行文字';

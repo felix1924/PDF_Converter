@@ -18,10 +18,16 @@ from .schema import PageResult
 from .qc import needs_screenshot_pass, review_warnings
 
 
+def file_sha256(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def compute_pdf_binding(pdf_path: Path) -> dict[str, Any]:
     """Compute document binding compatible with Folio's `folio-draft-v1` header."""
     size = pdf_path.stat().st_size
     mtime_ns = pdf_path.stat().st_mtime_ns
+    digest = file_sha256(pdf_path)
     with fitz.open(str(pdf_path)) as doc:
         page_count = len(doc)
         raw_id = doc.xref_get_key(-1, "ID")[1]
@@ -36,6 +42,7 @@ def compute_pdf_binding(pdf_path: Path) -> dict[str, Any]:
         "source": str(pdf_path.resolve()),
         "filename": pdf_path.name,
         "size": size,
+        "sha256": digest,
         "mtime_ns": mtime_ns,
         "page_count": page_count,
         "pdf_ids": ids,
@@ -91,10 +98,18 @@ class CheckpointStore:
                 "page_count": existing["binding"]["page_count"],
                 "pdf_ids": existing["binding"]["pdf_ids"],
             }
-            if existing_doc != expected_doc:
+            saved_hash = existing["binding"].get("sha256")
+            if existing_doc != expected_doc or (saved_hash and saved_hash != self.binding.get("sha256")):
                 raise RuntimeError(
                     f"Checkpoint folder {self.job_dir} belongs to a different PDF. Choose a new output/job folder."
                 )
+            if not saved_hash and self.binding.get("sha256"):
+                # Legacy checkpoints predate hashing. Pin subsequent reuse to this version.
+                existing["binding"]["sha256"] = self.binding["sha256"]
+                existing["binding"]["legacy_origin"] = True
+                atomic_write_text(self.manifest_path, json.dumps(existing, ensure_ascii=False, indent=2))
+            if existing["binding"].get("legacy_origin"):
+                self.binding["legacy_origin"] = True
             if any(k in self.settings for k in ("worker_kind", "preset", "rebuilt")):
                 return
             existing["last_mode"] = self.mode

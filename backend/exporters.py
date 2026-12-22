@@ -209,6 +209,10 @@ def export_markdown(
     header_lines = [f"# {title}", ""]
     if is_full_doc:
         header_lines.append(binding["folio_binding"])
+        if binding.get("sha256"):
+            header_lines.append(f"<!-- folio-sha256 {binding['sha256']} -->")
+        if binding.get("legacy_origin"):
+            header_lines.append("<!-- folio-legacy-checkpoint -->")
         header_lines.append("")
     header_lines.append(f"Source: {source_pdf.name}  ")
     header_lines.append(f"PDF pages: {len(results_sorted)} / {binding['page_count']}  ")

@@ -11,6 +11,7 @@ from backend.exporters import export_markdown, export_searchable_pdf
 from backend.hardware import build_hardware_profile
 from backend.runner import run_conversion_job
 from backend.schema import PageResult, TextLine
+from backend.table_review import review_table
 
 
 class CoverageTests(unittest.TestCase):
@@ -26,6 +27,43 @@ class CoverageTests(unittest.TestCase):
     def dense(self):
         for y in range(100, 700, 20):
             self.page.draw_rect((60, y, 540, y + 2), color=None, fill=(0, 0, 0))
+
+    def test_empty_amount_column_on_a_text_heavy_page(self):
+        body = ("Long document heading " * 45 + "\n| Description | Amount |\n|---|---|\n"
+                "| Labour | |\n| Materials | |\n| Final Payment | |\n")
+        result = self.result(body)
+        result.settings["coverage"] = {"characters": 1000}
+        assess(self.page, result)
+        self.assertTrue(needs_reading(result))
+        self.assertIn("金額欄連續空白", "".join(result.warnings))
+        self.assertEqual(body, result.markdown)
+        assess(self.page, result)
+        self.assertEqual(len(result.warnings), 1)
+        self.assertFalse(review_table(self.page, body.replace("| |", "| 0.00 |"))[1])
+
+    def test_html_and_unlabelled_summary(self):
+        body = "<table><tr><th>項目</th><th>金額</th><th>備註</th></tr>" + (
+            "<tr><td>人工</td><td>&nbsp;</td><td>詳見附件</td></tr>" * 4) + "</table>"
+        self.assertTrue(review_table(self.page, body)[1])
+        unlabeled = "| 1 | Subtotal | |\n| 2 | Previous Payment | |\n| 3 | Final Payment | |"
+        self.assertTrue(review_table(self.page, unlabeled)[1])
+        self.assertFalse(review_table(self.page, "| 1 | Plea to charge | |\n" * 5)[1])
+
+    def test_grid_rows_and_marginal_ink(self):
+        for y in range(70, 670, 20):
+            self.page.draw_line((90, y), (480, y), width=1.5)
+        body = "| Street | City |\n" * 8
+        notes, gap = review_table(self.page, body)
+        self.assertTrue(gap)
+        self.assertNotIn("頁邊批註", str(notes))
+        self.page.draw_rect((515, 120, 535, 270), color=None, fill=(0, 0, 0))
+        self.assertIn("頁邊批註", str(review_table(self.page, body)[0]))
+
+    def test_responsibility_grid_and_daywork_are_visual_only(self):
+        for body in ("| 負責 | 材料 | 人工 |\n| A | | |\n| B | | |", "代工記錄表", "Yes ☐ No ☑"):
+            notes, gap = review_table(self.page, body)
+            self.assertIn("手寫／選項覆核", str(notes))
+            self.assertFalse(gap)
 
     def test_header_only_and_independent_reading(self):
         self.dense()

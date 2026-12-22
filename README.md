@@ -7,7 +7,7 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.8.0
+## Automatic AI handover in 0.9.0
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 
@@ -16,13 +16,30 @@ Run a whole PDF through the local Python converter with Markdown enabled. Folio 
 
 P1 requires an image check before reliance. Examples include missing text, possible handwriting, alternative readings and certain number conflicts. P2 flags details to verify such as dates, amounts or table alignment. P3 is general review. These priorities do not measure transcription accuracy. Any tier may contain errors. The files include confidential text and images without anonymisation. Folio never sends them to a model.
 
-For an existing complete draft, choose the original PDF, **Open working draft**, then **AI handover from this draft**. The downloaded ZIP uses the current edits. Save the editable Markdown separately. The local service checks the PDF size and identifiers, page order, labels and references. These checks do not authenticate the content of a draft. A checkpoint rebuild uses saved OCR, excluding unsaved edits.
+For an existing complete draft, choose the original PDF, **Open working draft**, then **AI handover from this draft**. The downloaded ZIP uses the current edits. Save the editable Markdown separately. Folio checks PDF size, identifiers, page order, labels and references, plus the original SHA-256 recorded in new complete drafts. These checks do not authenticate the content of a draft. A checkpoint rebuild uses saved OCR, excluding unsaved edits.
 
 To package a complete bound draft with page references without rerunning OCR, use the local Python environment.
 
 ```powershell
 python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md"
 ```
+
+## Table review and source checks
+
+**Table gaps / blank amounts** flags possible empty value columns and substantial discrepancies between the number of visible horizontal lines and extracted rows. **Margin notes / responsibility fields** flags dark marks beside ruled tables, responsibility grids, check marks and daywork forms. These filters are available for newly generated drafts. Repackaging an older draft runs the checks for the AI handover without editing that draft. New P1 images can change the part and page numbers. Use the original physical page number to match different exports.
+
+On VLM conversion or resume, a suspected table omission can trigger a separate Fast OCR reading. A rebuild or handover from an existing draft runs no OCR. Printed rules, logos and stamps can trigger these warnings. Unruled tables, faint notes, lost columns and missing marks may still escape detection. A form flag does not establish who wrote or signed anything.
+
+Each ZIP includes **05 Source.json** with the PDF hash and ordered page labels, plus **06 Review log.jsonl** with one pending entry per physical page. For legacy drafts or checkpoints the hash identifies the PDF used for packaging. It cannot prove which bytes were used by the earlier OCR. Older checkpoints are pinned on first reuse under v0.9. Keep the original ZIP. Give the reviewer a working copy of the log and record the scope, source and observation for each partial or full visual inspection.
+
+To compare another PDF with the handover, or to check a returned log, run either command from the project directory.
+
+```powershell
+python -m backend.verify "bundle.pdf" "output/bundle - AI Handover.zip"
+python -m backend.verify "bundle.pdf" "output/bundle - AI Handover.zip" --log "reviewed.jsonl"
+```
+
+The comparison reports label changes and rejects different PDF bytes even when the page count matches. Log checks cover page order, image references, status and required details. Reported coverage is self-reported. A well-formed log cannot prove visual inspection or correct interpretation.
 
 ## Reviewing a draft
 

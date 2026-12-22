@@ -1,6 +1,6 @@
 import {icons,icon} from './icons.js';
 import {openPDF,renderPage,extractPage,imageName,markdown} from './extract.js';
-import {readWorkingDraft,visualGuide} from './working-draft.js';
+import {readWorkingDraft,verifyDraftSource,visualGuide} from './working-draft.js';
 icons();
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -177,9 +177,12 @@ $('#draftfile').onchange=async event=>{
   lock(true);report('');
   try{
     const labels=await record.pdf.getPageLabels();
-    const pages=readWorkingDraft(await file.text(),record,labels);
+    const text=await file.text();
+    const pages=readWorkingDraft(text,record,labels);
+    status('Checking the PDF version…');
+    const verified=await verifyDraftSource(text,record);
     record={...record,pages,boundDraft:true,jobId:null};records.unshift(record);
-    index=0;selection();review();status('Working draft opened.');
+    index=0;selection();review();status(verified?'PDF version matched. Working draft opened.':'Legacy draft opened. No original SHA-256 recorded.');
     $('#review').scrollIntoView({behavior:'smooth',block:'start'});
   }catch(error){report(error.message)}finally{lock(false)}
 };
@@ -488,6 +491,8 @@ function review(){
     const queue=document.createElement('select');
     queue.setAttribute('aria-label','Review priority');
     const categories=[
+      ['Table gaps / blank amounts', /金額欄連續空白|表格橫線約|無法檢查表格圖像/],
+      ['Margin notes / responsibility fields', /頁邊批註|責任分配或選項/],
       ['Possible missing paragraphs / rows', /疑似漏段/],
       ['Repetition / near-blank pages', /異常長串|疑似虛構文字/],
       ['Handwriting / answers / choices', /手寫／選項覆核/],

@@ -8,6 +8,7 @@ import numpy as np
 import pymupdf as fitz
 
 from .schema import PageResult
+from .table_review import review_table
 
 
 # Only quarantine extreme, contiguous generation runs, never isolated form entries.
@@ -49,9 +50,19 @@ def _count(text: str) -> int:
 
 def assess(page: fitz.Page, result: PageResult) -> None:
     """Measure at up to 72 dpi. Bound the raster size for oversized drawings."""
-    if result.error or not result.engine.startswith("paddle") or "coverage" in result.settings:
+    if result.error or not result.engine.startswith("paddle"):
         return
-    info = {}
+    previous = result.settings.get("coverage")
+    if previous is not None and previous.get("tables_checked"):
+        return
+    info = previous if previous is not None else {}
+    table_notes, missing = review_table(page, result.markdown)
+    info["tables_checked"] = True
+    if missing and result.engine.startswith("paddleocr_vl"):
+        info["gap"] = True
+    result.warnings = list(dict.fromkeys(table_notes + result.warnings))
+    if previous is not None:
+        return
     notes = []
     if export_text(result, result.markdown) != result.markdown:
         info["run"] = True

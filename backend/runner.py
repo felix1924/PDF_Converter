@@ -80,7 +80,7 @@ def _should_escalate_to_vlm(res: PageResult) -> bool:
 def _check_cached_fields(source_pdf: Path, results: list[PageResult]) -> None:
     """Apply new field checks on export without running OCR again or changing old checkpoints."""
     pending = [r for r in results if not r.error and r.engine != "native_pymupdf"
-               and ("coverage" not in r.settings or
+               and (not r.settings.get("coverage", {}).get("tables_checked") or
                     not r.settings.get("field_reference") and not r.settings.get("screenshot_checked"))]
     if pending:
         with fitz.open(source_pdf) as doc:

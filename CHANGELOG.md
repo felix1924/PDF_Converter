@@ -6,6 +6,12 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.9.0] — 2026-12-22 — Table checks and source verification
+
+- Escalate suspected empty financial columns, lost table rows, margin marks and responsibility forms to P1. Keep supplemental OCR separate from the transcript and searchable PDF.
+- Record SHA-256 on new PDF bindings, reject version mismatches and disclose older inputs with limited provenance. Add source metadata, a pending review log and instructions for distinguishing text-only, partial and full visual review.
+- Add `python -m backend.verify` for source and review log checks. Repackaged volumes may be renumbered. Match older references by physical PDF page.
+
 ## [0.8.0] — 2026-12-15 — Automatic local AI handover
 
 - Full Python Markdown conversions and full Markdown rebuilds now create a standalone AI transcript and a ZIP containing the same text, reading instructions, a verification index and labelled review image parts for P1 pages. No external AI call is made.
