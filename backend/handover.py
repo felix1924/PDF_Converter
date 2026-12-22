@@ -15,6 +15,7 @@ import pymupdf as fitz
 from . import __version__
 from .assessment import assess_readings, assessment_report
 from .checkpoint import compute_pdf_binding
+from .compact import compact_transcript
 from .corrections import corrected_body, recovery_stamp
 from .coverage import alternative, assess, export_text
 from .qc import review_warnings
@@ -343,9 +344,13 @@ def _documents(doc, entries, volumes, binding, legacy, archive=None):
         report = report.replace("# 補讀評估", "# 補讀評估\n\n" + notice, 1)
         documents["09 Corrections.jsonl"] = "".join(
             json.dumps(row, ensure_ascii=False) + "\n" for row in corrections)
+    # Format only the final AI copy. All comparisons, corrections and logs use
+    # the original page bodies and the working draft's line numbers.
+    ai_text, stats = compact_transcript("\n\n".join(transcript))
+    manifest["transcript_format"] = asdict(stats)
     documents.update({
         "01 Start here.md": "先交 02 Transcript.md 給獲授權的 AI。需要核對時才另取相關圖冊及索引。\n\n" + brief,
-        "02 Transcript.md": "\n\n".join(transcript),
+        "02 Transcript.md": ai_text,
         "04 Verification index.md": "\n\n".join(index),
         "05 Source.json": json.dumps(manifest, ensure_ascii=False, indent=2),
         "06 Review log.jsonl": log,
@@ -426,6 +431,7 @@ def create_handover(source: Path, draft: str, target: Path, *, column_device=Non
     counts = Counter(e.priority for e in entries)
     return {"output_handover": str(output), "handover_counts": [counts[i] for i in (1, 2, 3)],
             "automatic_corrections": documents.get("09 Corrections.jsonl", "").count("\n"),
+            "transcript_format": json.loads(documents["05 Source.json"])["transcript_format"],
             "output_transcript": "" if error else str(transcript),
             "handover_volumes": volumes, "handover_error": error}
 
@@ -437,4 +443,4 @@ def automatic_handover(source: Path, md: Path, results=()) -> dict:
         return create_handover(source, md.read_text(encoding="utf8"), target, results=results)
     except Exception as exc:
         return {"output_handover": "", "output_transcript": "", "handover_counts": [], "handover_volumes": 0,
-                "automatic_corrections": 0, "handover_error": f"{type(exc).__name__}: {exc}"}
+                "automatic_corrections": 0, "transcript_format": {}, "handover_error": f"{type(exc).__name__}: {exc}"}

@@ -7,7 +7,7 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.13.0
+## Automatic AI handover in 0.14.0
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 
@@ -22,6 +22,21 @@ To package a complete bound draft with page references without rerunning OCR, us
 
 ```powershell
 python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md"
+```
+
+### Compact AI transcripts
+
+Folio automatically shortens the standalone AI transcript and its identical copy in the ZIP after any eligible corrections. It keeps the working Markdown, searchable PDF, full verification index and review status unchanged. The formatter uses local text alone. The job summary shows the file size reduction. Actual token counts vary by model.
+
+* In a `folio-table` block, each line is one row. The outer pipes delimit the row. Adjacent pipes enclose an empty cell. A prefix such as `@2x3:` marks a cell spanning two rows and three columns. A cell containing only `^` continues the cell above, and `<` continues the cell on the left. Count a merged amount once. Unsupported tables and forms dominated by span markers retain their HTML.
+* Repeated page notes can use a legend within that transcript. For example, `W1,3` refers to entries W1 and W3. `圖001/2` means page 2 of **03 Source pages 001.pdf**. Page numbers, PDF labels, priorities, blank amount warnings, disputed final amounts and automatic correction notices stay visible. Check **04 Verification index.md** for the full wording.
+* Folio checks each converted table and restores the entire transcript before publishing a smaller file. Recovery must reproduce the pre-formatting transcript byte for byte. This checks the formatting, not OCR accuracy or a reader's interpretation of merged cells.
+
+To compact a previously exported **AI Transcript.md** or **02 Transcript.md** without accessing the PDF, or to undo the formatting, run the following from the project directory. Both commands create new files and preserve existing paths. Restoration requires the unedited compact transcript. It retains any prior automatic amount corrections.
+
+```powershell
+python -m backend.compact "02 Transcript.md" "Compact.md"
+python -m backend.compact "Compact.md" "Restored.md" --restore
 ```
 
 ## Table review and source checks
@@ -68,7 +83,7 @@ Give an authorised AI just **AI Transcript.md** (identical to **02 Transcript.md
 
 Only a single differing digit before the decimal point in a positive final amount can change. Folio requires an unambiguous six-cell Markdown row, matching item code, description, unit, quantity and rate, two matching neighbouring rows, an exact product and two existing crop readings that both agree with the new amount. Zero padding on a whole metric length is ignored for description matching. The printed figure could still differ. Check the image before citing it. Names, dates, prose, missing rows, empty fields, signs and fractional digits stay as recorded.
 
-Eligible v0.13 working pages carry an edit-detection checksum tied to the PDF and saved readings. It is not a digital signature. Edited, reviewed, legacy and unstamped pages stay advisory. Rebuilding from compatible, PDF-bound checkpoints can produce a new working draft without repeating OCR. Keep manual edits separately.
+Eligible working pages from v0.13 onward carry an edit-detection checksum tied to the PDF and saved readings. It is not a digital signature. Edited, reviewed, legacy and unstamped pages stay advisory. Rebuilding from compatible, PDF-bound checkpoints can produce a new working draft without repeating OCR. Keep manual edits separately.
 
 The correction step uses only saved text. It starts no OCR, PDF rendering or AI calls. Automatic packaging reuses matching table checks from the conversion job. Normal source checks, review images and initial local OCR still run where required.
 

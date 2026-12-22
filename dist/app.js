@@ -211,6 +211,14 @@ function ensureGpuPanel(){
   if(!p){p=document.createElement('section');p.id='gpupanel';p.className='card gpupanel';$('#review').before(p)}
   p.hidden=false;return p;
 }
+function compactSummary(format){
+  if(!(format?.original_bytes > format?.compact_bytes && format.compact_bytes > 0))return '';
+  const reduction=100*(1-format.compact_bytes/format.original_bytes);
+  const parts=[];
+  if(format.compact_tables)parts.push(Number(format.compact_tables)+' of '+Number(format.tables)+' HTML tables compacted');
+  if(format.coded_notes)parts.push(Number(format.coded_notes)+' page notes shortened');
+  return 'File size reduced by '+reduction.toFixed(1)+'% ('+parts.join(', ')+'). ';
+}
 function renderGpuJob(job){
   const p=ensureGpuPanel();
   const pct=job.total_target?Math.round(100*job.completed/job.total_target):0;
@@ -254,7 +262,7 @@ function renderGpuJob(job){
     `<progress max="100" value="${pct}"></progress>`+
     `<div class="gpustats"><span title="Conversion quality mode">Quality: <b>${esc(modeNames[job.mode]||job.mode)}</b></span><span>Pages: <b>${job.completed}/${job.total_target||'—'}</b></span><span title="Real wall-clock average including slow pages and auto-recoveries">Real pace: <b>${job.avg_page_s?job.avg_page_s.toFixed(1)+'s/page':'Calculating…'}</b></span><span title="Estimated remaining time based on real pace">Est. left: <b>${running?fmtTime(job.eta_s):(incomplete?'Paused':'Done')}</b></span></div>`+
     pageCard+feedHtml+
-    (job.has_handover&&job.summary?.handover_counts?`<p class="handover-note">Start with AI Transcript .md. ${job.summary.automatic_corrections ? 'Automatic amount corrections pending review in 09 Corrections.jsonl: '+Number(job.summary.automatic_corrections)+'. ' : ''}The ZIP includes ${job.summary.handover_volumes} source PDF part(s) and a page index. No upload made.<br>Check image / check details / general: <b>${job.summary.handover_counts.join(' / ')}</b> pages.</p>`:'')+
+    (job.has_handover&&job.summary?.handover_counts?`<p class="handover-note">Start with AI Transcript .md. ${compactSummary(job.summary.transcript_format)}${job.summary.automatic_corrections ? 'Automatic amount corrections pending review in 09 Corrections.jsonl: '+Number(job.summary.automatic_corrections)+'. ' : ''}The ZIP includes ${job.summary.handover_volumes} source PDF part(s) and a page index. No upload made.<br>Check image / check details / general: <b>${job.summary.handover_counts.join(' / ')}</b> pages.</p>`:'')+
     (job.summary?.handover_error?'<p class="warning">AI handover: '+esc(job.summary.handover_error)+'</p>':'')+
     `<div class="row">`+
     handoverLinks(job)+

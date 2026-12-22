@@ -6,6 +6,12 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.14.0] — 2026-12-22 — Compact AI transcripts
+
+- Compact eligible HTML tables and repeated page notes in the AI transcript. Retain explicit page references, priorities and critical amount warnings.
+- Require exact restoration of each converted table and the entire transcript. Preserve the existing text when formatting is ambiguous or provides no size reduction.
+- Report file size and conversion counts. Add a local command to compact or restore a saved AI transcript without opening the PDF or running OCR.
+
 ## [0.13.0] — 2026-12-22 — Limited corrections in the AI transcript
 
 - Use saved readings to correct a single integer digit in a table amount when two crop readings, arithmetic, row identity and neighbouring rows agree. Preserve the working draft, searchable PDF and review status.
