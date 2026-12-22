@@ -6,6 +6,12 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.10.0] — 2026-12-22 — Local amount-column recovery
+
+- For suspected blank amount columns, find the ruled columns on the source image, run contrast-enhanced and thresholded OCR, and compare the results with full-page Fast OCR. Conflicts, signs and raw punctuation remain visible.
+- Offer conditional checks of labelled subtotals and final amounts. Keep every candidate separate from the primary transcript and searchable PDF. The AI package puts candidates in the verification index.
+- Resume compatible v0.9 checkpoints to attempt missing column passes. The Review pane now requests column recovery by default when packaging a working draft. Use `--handover-from` with `--recover-columns` for the same task at the command line.
+
 ## [0.9.0] — 2026-12-22 — Table checks and source verification
 
 - Escalate suspected empty financial columns, lost table rows, margin marks and responsibility forms to P1. Keep supplemental OCR separate from the transcript and searchable PDF.

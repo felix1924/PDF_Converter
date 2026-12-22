@@ -13,7 +13,7 @@ import pymupdf as fitz
 
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding
 from .classifier import inspect_page
-from .coverage import INTERRUPTED, assess, needs_reading, supplement
+from .coverage import INTERRUPTED, assess, needs_column, needs_reading, supplement
 from .engines import compare_pdf_text, PaddleFastEngine, PaddleVLEngine, _is_oom_error, build_native_page_result, get_gpu_info
 from .exporters import export_case_brief_template, export_markdown, export_searchable_pdf, split_markdown_by_bookmarks
 from .hardware import detect_hardware_profile, query_nvidia_smi
@@ -270,6 +270,13 @@ def run_conversion_job(
                             # A slow primary read may have nearly exhausted its watchdog.
                             # Commit it first and give the independent reading a separate deadline.
                             if pdf_page not in review_only and needs_reading(result):
+                                if needs_column(result):
+                                    emit({"phase": "processing", "current_page": pdf_page,
+                                          "pdf_label": insp.pdf_label, "page_step": "amount_column",
+                                          "page_step_label": "Rechecking the amount column and totals…",
+                                          "page_started_at": time.time(), "page_timeout_s": page_timeout_s,
+                                          "completed": len(already_done) + processed_now,
+                                          "total_target": len(target_pages)})
                                 try:
                                     extra = primary_worker.run_page(pdf_page, mode="supplement",
                                                                     cancel_event=cancel_event)
@@ -615,6 +622,7 @@ def main() -> None:
     parser.add_argument("--no-pdf", action="store_true", help="Skip Searchable PDF generation")
     parser.add_argument("--no-md", action="store_true", help="Skip Markdown generation")
     parser.add_argument("--handover-from", type=Path, metavar="DRAFT", help="Package a full bound draft and original PDF without OCR")
+    parser.add_argument("--recover-columns", action="store_true", help="Also re-read flagged blank amount columns in --handover-from")
     parser.add_argument("--vlm-dpi", type=int, default=None, help="Render DPI for VLM mode (default: auto by GPU VRAM)")
     parser.add_argument("--fast-dpi", type=int, default=None, help="Render DPI for Fast mode (default: auto by GPU VRAM)")
     parser.add_argument("--device", default=None, help="Inference device override (default: auto-detect gpu:0 or cpu)")
@@ -622,11 +630,17 @@ def main() -> None:
     parser.add_argument("--extract-only", action="store_true", help="Losslessly extract --pages into a compact PDF for Gemini (no OCR)")
     args = parser.parse_args()
 
+    if args.recover_columns and not args.handover_from:
+        parser.error("--recover-columns requires --handover-from")
     if args.handover_from:
         if args.pages or args.split_bookmarks or args.extract_only:
             parser.error("--handover-from requires the entire original PDF")
+        column_device = None
+        if args.recover_columns:
+            column_device = args.device or detect_hardware_profile(verify_paddle=True).device
         info = create_handover(args.pdf, args.handover_from.read_text(encoding="utf8"),
-                               args.output_dir / f"{args.pdf.stem} - AI Handover.zip")
+                               args.output_dir / f"{args.pdf.stem} - AI Handover.zip",
+                               column_device=column_device)
         print(f"AI handover: {info['output_handover']} | P1/P2/P3: {info['handover_counts']}")
         print(info["handover_error"] or f"AI transcript: {info['output_transcript']}")
         return

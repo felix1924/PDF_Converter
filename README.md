@@ -7,7 +7,7 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.9.0
+## Automatic AI handover in 0.10.0
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 
@@ -28,7 +28,21 @@ python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.m
 
 **Table gaps / blank amounts** flags possible empty value columns and substantial discrepancies between the number of visible horizontal lines and extracted rows. **Margin notes / responsibility fields** flags dark marks beside ruled tables, responsibility grids, check marks and daywork forms. These filters are available for newly generated drafts. Repackaging an older draft runs the checks for the AI handover without editing that draft. New P1 images can change the part and page numbers. Use the original physical page number to match different exports.
 
-On VLM conversion or resume, a suspected table omission can trigger a separate Fast OCR reading. A rebuild or handover from an existing draft runs no OCR. Printed rules, logos and stamps can trigger these warnings. Unruled tables, faint notes, lost columns and missing marks may still escape detection. A form flag does not establish who wrote or signed anything.
+On VLM conversion or resume, a suspected table omission can trigger a separate Fast OCR reading. Rebuilding from checkpoints runs no new OCR. Printed rules, logos and stamps can trigger warnings. Unruled tables, faint notes, lost columns and missing marks may still escape detection. A form flag does not establish who wrote or signed anything.
+
+### Automatic recovery of blank amount columns
+
+When a structured table triggers a blank amount warning, Folio locates up to two likely columns between visible vertical lines. It crops them from the page, scales them within a pixel limit and compares contrast-enhanced and black-and-white OCR with the full-page reading. A separate worker deadline protects the primary conversion. Compatible older checkpoints can receive the new pass on resume. A failed pass can be retried. A completed pass without usable readings keeps the page flagged for visual inspection.
+
+In Review, select **Amount column recovery** and expand **Compare OCR readings**. Each candidate gives its approximate page location and nearby text. Where both crops agree on explicit two-decimal figures, Folio can test simple labelled subtotals and final balances using decimal arithmetic. Brackets indicate negative values. Missing values are never filled in from a total. A malformed reading with matching digits may be shown beside the arithmetic check. Check the original for alignment, signs, missing rows and scope. Both crops use the same model and can share errors.
+
+For a previously saved draft, **AI handover from this draft** enables **Recheck blank amounts locally** by default. This runs local CPU OCR on flagged pages without an existing column report. Uncheck it to package without OCR. The source draft remains unchanged. Find candidates in **04 Verification index.md** in the new ZIP. At the command line, opt in explicitly.
+
+```powershell
+python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md" --recover-columns
+```
+
+### Comparing versions and logs
 
 Each ZIP includes **05 Source.json** with the PDF hash and ordered page labels, plus **06 Review log.jsonl** with one pending entry per physical page. For legacy drafts or checkpoints the hash identifies the PDF used for packaging. It cannot prove which bytes were used by the earlier OCR. Older checkpoints are pinned on first reuse under v0.9. Keep the original ZIP. Give the reviewer a working copy of the log and record the scope, source and observation for each partial or full visual inspection.
 
@@ -43,7 +57,7 @@ The comparison reports label changes and rejects different PDF bytes even when t
 
 ## Reviewing a draft
 
-In Review, start with **Possible missing paragraphs / rows**. On scanned pages with unusually little text for the amount of dark ink, or extreme output runs, Folio requests a separate local line reading. Expand **Compare Fast OCR** next to the transcript. Check each line against the original, then edit the transcript yourself. The candidate stays separate when you download and reopen a working draft. It is never added to the searchable PDF.
+In Review, start with **Possible missing paragraphs / rows**. On scanned pages with unusually little text for the amount of dark ink, or extreme output runs, Folio requests a separate local line reading. Expand **Compare OCR readings** next to the transcript. Check each line against the original, then edit the transcript yourself. The candidate stays separate when you download and reopen a working draft. It is never added to the searchable PDF.
 
 **Repetition / near-blank pages** flags possible invented text. Extreme digit strings, repeated empty fields and long consecutive parenthesized numbers are isolated from new VLM text exports. The raw OCR stays in the checkpoint. Short readings on nearly blank pages remain visible with a warning. **Handwriting / answers / choices** uses text cues such as numbered answers and YES / NO options. It can miss handwriting and can flag empty printed forms. Always inspect handwritten changes, marks and negations even on pages with no alerts.
 

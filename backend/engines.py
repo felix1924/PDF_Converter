@@ -14,6 +14,7 @@ from typing import Any
 
 # Configure Paddle allocator BEFORE importing paddle so VRAM never spikes to 9.88 GB.
 os.environ.setdefault("DISABLE_MODEL_SOURCE_CHECK", "True")
+os.environ.setdefault("PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK", "True")
 os.environ.setdefault("FLAGS_allocator_strategy", "auto_growth")
 os.environ.setdefault("FLAGS_eager_delete_tensor_gb", "0.0")
 
@@ -797,7 +798,8 @@ class PaddleVLEngine:
                 try:
                     ref = fast.process_page(page, insp, result.document_id)
                     assess(page, result)
-                    supplement(page, insp, result, fast, reference=ref)
+                    # Save the primary result before the separate watchdog runs crops.
+                    supplement(page, insp, result, fast, reference=ref, defer_column=True)
                     result.warnings.extend(cross_check_numbers(result.markdown, ref.plain_text))
                     result.settings["field_reference"] = "fast"
                 except Exception:

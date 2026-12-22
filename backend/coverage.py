@@ -8,6 +8,7 @@ import numpy as np
 import pymupdf as fitz
 
 from .schema import PageResult
+from .recovery import recover_amounts
 from .table_review import review_table
 
 
@@ -27,6 +28,7 @@ _SPARSE = "疑似虛構文字：近空白頁仍有短段輸出，可能來自墨
 _REPEAT = "異常長串：過長數字、連續編號或重複空欄已從匯出文字隔離，原始結果保留在檢查點。"
 INTERRUPTED = "補讀中斷，保留原有辨認結果，請查原頁。"
 _FAILED = "快速補讀失敗，保留原有辨認結果，請查原頁。"
+_COLUMN_FAILED = "金額欄補讀失敗，已保留原讀數，可續跑重試。"
 
 
 def _quarantine(match: re.Match) -> str:
@@ -54,10 +56,15 @@ def assess(page: fitz.Page, result: PageResult) -> None:
         return
     previous = result.settings.get("coverage")
     if previous is not None and previous.get("tables_checked"):
+        # v0.9 may have a complete full-page alternative but no column pass.
+        if any("金額欄連續空白" in w for w in result.warnings):
+            previous["amount_column"] = True
         return
     info = previous if previous is not None else {}
     table_notes, missing = review_table(page, result.markdown)
     info["tables_checked"] = True
+    if any("金額欄連續空白" in w for w in table_notes):
+        info["amount_column"] = True
     if missing and result.engine.startswith("paddleocr_vl"):
         info["gap"] = True
     result.warnings = list(dict.fromkeys(table_notes + result.warnings))
@@ -92,10 +99,15 @@ def assess(page: fitz.Page, result: PageResult) -> None:
 
 def needs_reading(result: PageResult) -> bool:
     info = result.settings.get("coverage", {})
-    return bool((info.get("run") or info.get("gap")) and not info.get("checked"))
+    return bool((info.get("run") or info.get("gap")) and not info.get("checked")) or needs_column(result)
 
 
-def supplement(page, insp, result: PageResult, fast, reference=None) -> None:
+def needs_column(result: PageResult) -> bool:
+    info = result.settings.get("coverage", {})
+    return bool(info.get("amount_column") and not info.get("column_checked"))
+
+
+def supplement(page, insp, result: PageResult, fast, reference=None, *, defer_column=False) -> None:
     """Attach an independent reading for inspection, never merge into the transcript."""
     if not needs_reading(result) or fast is None:
         return
@@ -107,12 +119,29 @@ def supplement(page, insp, result: PageResult, fast, reference=None) -> None:
             raise ValueError("Invalid verification result")
         text = ref.plain_text.strip()
         result.warnings = [w for w in result.warnings if w not in (INTERRUPTED, _FAILED)]
-        if text and text != result.plain_text.strip() and _count(text) >= 20:
-            info["alternative"] = text
-            result.warnings.append("另附快速補讀候選，可能錯漏，未寫入正文或 PDF 搜尋層。")
-        else:
-            result.warnings.append("快速補讀未取得足夠的不同文字，請查原頁。")
-        info["checked"] = True
+        if not info.get("checked"):
+            if text and text != result.plain_text.strip() and _count(text) >= 20:
+                info["alternative"] = text
+                result.warnings.append("另附快速補讀候選，可能錯漏，未寫入正文或 PDF 搜尋層。")
+            else:
+                result.warnings.append("快速補讀未取得足夠的不同文字，請查原頁。")
+            info["checked"] = True
+        if needs_column(result) and not defer_column:
+            column_started = time.perf_counter()
+            try:
+                report = recover_amounts(page, ref, fast)
+                result.warnings = [w for w in result.warnings if w != _COLUMN_FAILED]
+                if report:
+                    info["column_report"] = report
+                    result.warnings.append("另附金額欄補讀候選，請對照原頁核實欄位、正負及小數。")
+                else:
+                    result.warnings.append("金額欄補讀未找到可靠欄位，請查原圖。")
+                info["column_checked"] = True
+            except Exception:
+                if _COLUMN_FAILED not in result.warnings:
+                    result.warnings.append(_COLUMN_FAILED)
+            finally:
+                result.timings["column_s"] = round(time.perf_counter() - column_started, 2)
     except Exception:
         if _FAILED not in result.warnings:
             result.warnings.append(_FAILED)
@@ -122,4 +151,8 @@ def supplement(page, insp, result: PageResult, fast, reference=None) -> None:
 
 
 def alternative(result: PageResult) -> str:
-    return result.settings.get("coverage", {}).get("alternative", "")
+    info = result.settings.get("coverage", {})
+    report, text = info.get("column_report", ""), info.get("alternative", "")
+    if report and text:
+        return report + "\n\n全頁快速補讀（未核實）\n" + text
+    return report or text

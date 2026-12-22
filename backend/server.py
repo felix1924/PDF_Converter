@@ -656,7 +656,8 @@ def make_handler(manager: JobManager, dist_dir: Path):
                                 stream.write(chunk)
                                 remaining -= len(chunk)
                         dest = Path(folder) / "AI Handover.zip"
-                        create_handover(src, draft, dest)
+                        recover = urllib.parse.parse_qs(parsed.query).get("recover") == ["1"]
+                        create_handover(src, draft, dest, column_device="cpu" if recover else None)
                         self._send_file(dest, download_name=dest.name)
                 except (ConnectionError, BrokenPipeError):
                     self.close_connection = True

@@ -482,7 +482,9 @@ function review(){
       pack.id='aihandover';pack.textContent='AI handover from this draft';
       pack.onclick=exportHandover;
       $('#zip').textContent='Draft ZIP';
-      $('#zip').after(pack);
+      const recover=document.createElement('label');
+      recover.innerHTML='<input type="checkbox" id="recovercolumns" checked> Recheck blank amounts locally';
+      $('#zip').after(pack,recover);
     }
     for(const option of $('#page').options){
       const page=record.pages[Number(option.value)];
@@ -491,6 +493,7 @@ function review(){
     const queue=document.createElement('select');
     queue.setAttribute('aria-label','Review priority');
     const categories=[
+      ['Amount column recovery', /金額欄補讀/],
       ['Table gaps / blank amounts', /金額欄連續空白|表格橫線約|無法檢查表格圖像/],
       ['Margin notes / responsibility fields', /頁邊批註|責任分配或選項/],
       ['Possible missing paragraphs / rows', /疑似漏段/],
@@ -569,7 +572,7 @@ async function showPage(){
   if(!reading){
     reading=document.createElement('details');
     reading.id='fastReading';
-    reading.innerHTML='<summary>Compare Fast OCR · unverified, separate from transcript</summary><pre></pre>';
+    reading.innerHTML='<summary>Compare OCR readings · unverified, separate from transcript</summary><pre></pre>';
     $('#transcript').prepend(reading);
   }
   reading.open=false;
@@ -631,15 +634,17 @@ async function exportHandover(){
   if(busy||!record?.boundDraft||!record.file||!backendBase)return;
   const draft=new TextEncoder().encode(markdown(record,false));
   const filename=stem()+' - AI Handover.zip';
-  lock(true);report('');$('#exportstatus').textContent='Preparing review images and transcript on this PC…';
+  const recover=$('#recovercolumns').checked;
+  lock(true);report('');$('#recovercolumns').disabled=true;
+  $('#exportstatus').textContent=recover?'Checking for blank amounts and preparing review images on this PC…':'Preparing review images and transcript on this PC…';
   try{
-    const r=await fetch(backendBase+'/api/handover',{method:'POST',
+    const r=await fetch(backendBase+'/api/handover'+(recover?'?recover=1':''),{method:'POST',
       headers:{'Content-Type':'application/octet-stream','X-Folio-Draft-Bytes':String(draft.byteLength)},
       body:new Blob([draft,record.file])});
     if(!r.ok)throw Error((await r.json()).error||'Cannot package this draft.');
     download(await r.blob(),filename);
-    $('#exportstatus').textContent='Open the ZIP and start with 02 Transcript.md. It includes your current edits. No upload made.';
-  }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false)}
+    $('#exportstatus').textContent='Open 02 Transcript.md for your edits. Check 04 Verification index.md for any alternative readings. No upload made.';
+  }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false);$('#recovercolumns').disabled=false}
 }
 async function exportZip(){
   if(busy)return;report('');lock(true);const images=$('#visual').getAttribute('aria-checked')==='true';

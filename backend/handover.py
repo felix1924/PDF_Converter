@@ -7,6 +7,7 @@ from html import unescape
 import json
 from pathlib import Path
 import re
+import tempfile
 from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 import pymupdf as fitz
@@ -36,6 +37,7 @@ class Entry:
 # Do not equate every field conflict with a failed page. A generic warning
 # remains visible even if it is from a newer exporter with unfamiliar wording.
 _IMAGE_RULES = (
+    ("另附金額欄補讀候選", "金額欄候選見 04 索引"),
     ("金額欄連續空白", "金額欄空白"),
     ("表格橫線約", "表格行數疑似不足"),
     ("頁邊批註", "頁邊有墨跡"),
@@ -90,6 +92,7 @@ def _classify(entry: Entry, page: fitz.Page) -> None:
     else:
         table_notes, _ = review_table(page, entry.body)
         notes += " " + " ".join(table_notes)
+        entry.warning = notes
 
     required = [why for pattern, why in _IMAGE_RULES if re.search(pattern, notes)]
     if not entry.body.strip() or entry.body.startswith(("〔未能辨認文字", "[No transcribed text]")):
@@ -263,11 +266,48 @@ def _documents(doc, entries, volumes, binding, legacy):
             "06 Review log.jsonl": log}
 
 
-def create_handover(source: Path, draft: str, target: Path) -> dict:
+def _recover_columns(source, binding, entries, device):
+    """Target only unresolved blank-amount alerts in an existing draft. Never edit that draft."""
+    from .checkpoint import CheckpointStore
+    from .worker import SupervisedGPUWorker
+
+    targets = [e for e in entries if "金額欄連續空白" in e.warning and "金額欄補讀候選" not in e.candidate]
+    if not targets:
+        return
+    with tempfile.TemporaryDirectory(prefix="folio-columns-") as folder:
+        store = CheckpointStore(Path(folder), binding, "fast", {})
+        worker = SupervisedGPUWorker(source.resolve(), Path(folder), "fast", device,
+                                     165, 1850, 165, 300, 3000)
+        try:
+            for e in targets:
+                print(f"Checking amount columns on PDF {e.number}", flush=True)
+                # Reuse the normal supplemental worker with a disposable checkpoint.
+                # The original OCR text stays in the draft, outside this job.
+                item = PageResult(binding["document_id"], e.number, e.label, None, 0, 0, 0,
+                                  "scan", False, "draft", "", {"coverage": {
+                                      "amount_column": True, "checked": True}}, 0, 0, "", "")
+                store.save_page(item)
+                status = worker.run_page(e.number, mode="supplement")
+                saved = store.load_page(e.number) if status.get("ok") else None
+                info = saved.settings["coverage"] if saved else {}
+                if report := info.get("column_report"):
+                    e.candidate = report + ("\n\n" + e.candidate if e.candidate else "")
+                    e.reason += "、金額欄候選見 04 索引"
+                elif info.get("column_checked"):
+                    e.reason += "、金額欄補讀無結果"
+                else:
+                    e.reason += "、金額欄補讀失敗"
+        finally:
+            worker.close()
+
+
+def create_handover(source: Path, draft: str, target: Path, *, column_device=None) -> dict:
     binding = compute_pdf_binding(source)
     output = free_path(target)
     with fitz.open(source) as doc:
         entries = parse_draft(doc, binding, draft)
+        if column_device:
+            _recover_columns(source, binding, entries, column_device)
         with new_output(output) as tmp:
             with ZipFile(tmp, "w", compression=ZIP_DEFLATED) as archive:
                 volumes = _images(doc, entries, archive)
