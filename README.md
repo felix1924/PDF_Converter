@@ -7,14 +7,14 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.10.0
+## Automatic AI handover in 0.11.0
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 
 * **AI Transcript.md** is the first file to give an authorised AI. It contains the reading instructions, available bookmarks, physical PDF page numbers, PDF labels, review priorities and references to the image parts. It is a derivative for reading. Keep the original PDF and Folio.md for review and editing.
 * **AI Handover.zip** contains the same transcript as **02 Transcript.md**, **01 Start here.md**, **04 Verification index.md** and **03 Source pages** PDF parts when needed. The index covers all pages and separates unverified readings from primary text. If the AI asks for a particular part, supply just that PDF. Each image has a footer with the physical page number, PDF label, part and position. These scaled JPEGs are for reference. Inspect the original PDF for fine detail or an exact copy.
 
-P1 requires an image check before reliance. Examples include missing text, possible handwriting, alternative readings and certain number conflicts. P2 flags details to verify such as dates, amounts or table alignment. P3 is general review. These priorities do not measure transcription accuracy. Any tier may contain errors. The files include confidential text and images without anonymisation. Folio never sends them to a model.
+P1 requires an image check before reliance. Examples include missing text, possible handwriting, alternative readings and certain number conflicts. P2 flags details to verify such as dates, amounts or table alignment. P3 is general review. These priorities do not measure transcription accuracy. Any tier may contain errors. The files include confidential text and images without anonymisation. OCR runs locally. Folio does not upload the handover.
 
 For an existing complete draft, choose the original PDF, **Open working draft**, then **AI handover from this draft**. The downloaded ZIP uses the current edits. Save the editable Markdown separately. Folio checks PDF size, identifiers, page order, labels and references, plus the original SHA-256 recorded in new complete drafts. These checks do not authenticate the content of a draft. A checkpoint rebuild uses saved OCR, excluding unsaved edits.
 
@@ -36,9 +36,20 @@ When a structured table triggers a blank amount warning, Folio locates up to two
 
 In Review, select **Amount column recovery** and expand **Compare OCR readings**. Each candidate gives its approximate page location and nearby text. Where both crops agree on explicit two-decimal figures, Folio can test simple labelled subtotals and final balances using decimal arithmetic. Brackets indicate negative values. Missing values are never filled in from a total. A malformed reading with matching digits may be shown beside the arithmetic check. Check the original for alignment, signs, missing rows and scope. Both crops use the same model and can share errors.
 
-For a previously saved draft, **AI handover from this draft** enables **Recheck blank amounts locally** by default. This runs local CPU OCR on flagged pages without an existing column report. Uncheck it to package without OCR. The source draft remains unchanged. Find candidates in **04 Verification index.md** in the new ZIP. At the command line, opt in explicitly.
+### Missing rows, borderless tables and blurred text
+
+During local conversion or resume, Folio checks scanned pages for missing table rows and soft text. It measures the page at a reduced resolution before scheduling extra OCR. Native text and pages routed to dedicated visual or screenshot review are outside this check.
+
+- **Rows and borderless tables**. Folio looks for a gap between the number of extracted rows and the printed grid or a run of at least four rows with recurring column positions. This works even when the draft has lost the table markup. It re-reads up to three overlapping strips, groups text at similar heights and suppresses matching table rows one occurrence at a time. In the report, the first percentage measures distance from the top. Bracketed percentages measure distance from the left.
+- **Blurred text**. Folio estimates edge strength and contrast in text bands. It tries sharpening and adaptive black-and-white OCR on up to two areas per page. Both passes use the same local model. One may miss text or both may be wrong.
+- **Amounts**. When the final three cells are explicit two-decimal figures, Folio checks for a unique draft row sharing the first two nonzero numbers. A different final value is listed for comparison in **04 Verification index.md**. Matching numbers alone cannot identify a row.
+
+Use the Review filters and **Compare OCR readings**. On a complete handover, start with **局部補讀速查** in **04 Verification index.md** when available. The links point to unverified candidates. No candidate replaces the primary reading or enters the PDF text layer. Check the full source, including headings, units, punctuation and signs. Forms, vertical writing and textured backgrounds can trigger these checks. Small or rotated text, closely spaced rows, faint writing and additional tables can still be missed.
+
+For a saved draft, **AI handover from this draft** enables **Recheck rows, amounts and blurred text locally** by default. It uses the local GPU when available and otherwise uses the CPU. Large bundles may take several minutes. Uncheck it to package without OCR. The source draft stays unchanged. For the command line, use the first command for all targeted checks or the second for amount columns alone.
 
 ```powershell
+python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md" --recover
 python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md" --recover-columns
 ```
 

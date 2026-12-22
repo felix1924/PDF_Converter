@@ -1,8 +1,8 @@
-"""Local AI handover from a complete, PDF-bound Folio draft. No model calls."""
+"""Local handover from a PDF-bound Folio draft, with optional targeted OCR."""
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import unescape
 import json
 from pathlib import Path
@@ -14,7 +14,8 @@ import pymupdf as fitz
 
 from . import __version__
 from .checkpoint import compute_pdf_binding
-from .coverage import assess, export_text
+from .coverage import alternative, assess, export_text
+from .regions import REPORT, row_conflicts
 from .outputs import free_path, new_output
 from .schema import PageResult
 from .table_review import review_table
@@ -32,11 +33,17 @@ class Entry:
     priority: int = 3
     reason: str = ""
     image: str = ""
+    regions: dict = field(default_factory=dict)
 
 
 # Do not equate every field conflict with a failed page. A generic warning
 # remains visible even if it is from a newer exporter with unfamiliar wording.
 _IMAGE_RULES = (
+    ("另附局部補讀候選", "局部候選見 04 索引"),
+    ("局部影像待核（[^）]*疑似漏行", "疑似漏行"),
+    ("局部影像待核（[^）]*對齊欄位", "疑似無框或未分欄表格"),
+    ("局部影像待核（[^）]*模糊文字", "局部模糊或低信心"),
+    ("無法檢查局部影像|局部補讀未取得", "局部影像待核"),
     ("另附金額欄補讀候選", "金額欄候選見 04 索引"),
     ("金額欄連續空白", "金額欄空白"),
     ("表格橫線約", "表格行數疑似不足"),
@@ -75,7 +82,7 @@ def _near_amounts(text: str) -> bool:
     return False
 
 
-def _classify(entry: Entry, page: fitz.Page) -> None:
+def _classify(entry: Entry, page: fitz.Page, *, scan_regions=False) -> None:
     # Apply current safeguards to older exports as well. Do not rewrite edits
     # in the working draft, or inject unverified comparison text into the body.
     plain = unescape(re.sub(r"<[^>\n]+>", " ", entry.body))
@@ -84,8 +91,11 @@ def _classify(entry: Entry, page: fitz.Page) -> None:
         engine = "paddle_fast_routed" if "Fast" in entry.method else "paddleocr_vl"
         r = PageResult("", entry.number, entry.label, None, page.rect.width, page.rect.height,
                        0, "scan", False, engine, "", {}, 0, 0, entry.body, plain)
-        assess(page, r)
-        notes += " " + " ".join(r.warnings)
+        if notes:
+            r.warnings = [notes]
+        assess(page, r, scan_regions=scan_regions and REPORT not in entry.candidate)
+        entry.regions = r.settings["coverage"].get("regions", {})
+        notes = " ".join(r.warnings)
         entry.warning = notes
         if entry.state != "Reviewed":
             entry.body = export_text(r, entry.body)
@@ -121,7 +131,7 @@ def _classify(entry: Entry, page: fitz.Page) -> None:
         "其他覆核提示" if notes.strip() else "未觸發提示")
 
 
-def parse_draft(doc: fitz.Document, binding: dict, text: str) -> list[Entry]:
+def parse_draft(doc: fitz.Document, binding: dict, text: str, *, scan_regions=False) -> list[Entry]:
     """Fail closed on unbound, reordered, incomplete or mismatched input."""
     text = text.replace("\r\n", "\n").lstrip("\ufeff")
     end = "\n<!-- folio-pages-end -->"
@@ -161,7 +171,7 @@ def parse_draft(doc: fitz.Document, binding: dict, text: str) -> list[Entry]:
             warning += " 圖像補讀"
             candidate += ("\n\n" if candidate else "") + "圖像補讀｜" + visual
         entry = Entry(n, label, match[1], match[2], "" if body == "\u200b" else body, warning, candidate)
-        _classify(entry, page)
+        _classify(entry, page, scan_regions=scan_regions)
         entries.append(entry)
     return entries
 
@@ -226,6 +236,7 @@ def _documents(doc, entries, volumes, binding, legacy):
 7. 使用另一份原卷前，先對照 05 Source.json 的 SHA-256。指紋不符或無法核對時，列明版本、實體頁、印刷頁碼、PDF 標籤及內容差異，不可假定頁數相同就能互換。
 8. 在 06 Review log.jsonl 的工作副本逐頁記錄。status 用 pending（未核）、text（只讀文字）、partial（只看局部）、full（已看整頁）或 unreadable（無法判讀）。目視核對要填 scope、source 和 observation，分別說明範圍、圖冊或原卷位置及實際所見。只有文字檔時自行建立相同記錄。分開統計各狀態，列出未核 P1。讀過頁腳或檔名不能當作目視核對。
 9. 分開陳述原文、當事人主張、推論和待證事項。逐頁核對表頭、期間、單位、申請及核准欄。重複附卷未必重複入帳，票面未證兌現，簽名未證責任或單價。不得將推論寫成已核實事實。
+10. 04 索引如列出局部補讀，請按原頁位置對照 03 圖冊。對齊文字未必屬同一行，銳化與黑白補讀可能同時出錯。請記錄實際看見的差異，勿按補讀次數判定正確。
 """
     transcript = [brief, "## 工作謄本 · 未逐字核證",
                   "本檔可獨立閱讀。未附圖片時，列出所需的 03 檔名和節錄頁。提示及補讀候選不屬原文。"]
@@ -235,24 +246,47 @@ def _documents(doc, entries, volumes, binding, legacy):
             f"{'  ' * (level-1)}- [PDF {n}](#pdf-{n})　{title.replace(chr(10), ' ')}"
             for level, title, n in toc if 1 <= n <= len(entries)))
     index = ["# 覆核索引", "每頁只計一次。頁序為原 PDF 實體頁碼，節錄位置另列。覆核狀態沿用草稿。"]
-    candidates = []
+    candidates = {}
+    reasons = {}
+    conflicts = []
     for e in entries:
+        parts = []
+        reasons[e.number] = e.reason
         text = e.body or "〔沒有可用正文，須查原圖〕"
         if "疑似虛構文字" in e.warning and e.state != "Reviewed" and not text.startswith("〔未能辨認文字"):
-            candidates.append((e.number, "近空白頁的可疑讀數\n" + text))
+            parts.append("近空白頁的可疑讀數\n" + text)
             text = "〔近空白頁，可疑讀數另列，須查原圖〕"
         if e.candidate:
-            candidates.append((e.number, e.candidate))
+            differences = row_conflicts(e.body, e.candidate)
+            if differences:
+                conflicts.append(e.number)
+                reasons[e.number] += "、末欄金額有異文，見 04 索引"
+                note = "末欄金額有異文（僅按末三欄數字比對，可能屬不同行，請查原圖）"
+                parts.append(note + "\n" + "\n".join(differences))
+            parts.append(e.candidate)
+        if parts:
+            candidates[e.number] = "\n\n".join(parts)
         transcript.append(f'<a id="pdf-{e.number}"></a>\n\n## PDF {e.number} · {e.label} · P{e.priority}\n\n'
-                          f'> {e.reason}' + (f" · {e.image}" if e.image else "") + "\n\n" + text)
+                          f'> {reasons[e.number]}' + (f" · {e.image}" if e.image else "") + "\n\n" + text)
+    if any(REPORT in text for text in candidates.values()):
+        index.append("## 局部補讀速查\n\n以下列出有候選文字的頁面，類別可能重疊。補讀結果仍須核對原圖。")
+        for label, pages in [
+            ("末欄金額有異文", conflicts),
+            ("疑似漏行", [n for n, s in candidates.items() if "疑似漏行｜" in s]),
+            ("對齊欄位", [n for n, s in candidates.items() if "對齊欄位｜" in s]),
+            ("模糊文字", [n for n, s in candidates.items() if "模糊文字｜" in s]),
+        ]:
+            if pages:
+                index.append(f"**{label}（{len(pages)} 頁）**　" +
+                             " · ".join(f"[{n}](#pdf-{n})" for n in pages))
     for tier, title in enumerate(("必查原圖", "建議核對", "一般"), 1):
         index.append(f"## P{tier} {title}（{counts[tier]} 頁）\n\n"
                      "| PDF | 標籤 | 提示 | 節錄位置 | 來源及狀態 |\n|---|---|---|---|---|\n" +
-                     "\n".join(f"| {e.number} | {e.label.replace('|','｜')} | {e.reason} | {e.image or '—'} | {e.method} · {e.state} |"
+                     "\n".join(f"| {e.number} | {e.label.replace('|','｜')} | {reasons[e.number]} | {e.image or '—'} | {e.method} · {e.state} |"
                                for e in entries if e.priority == tier))
     if candidates:
         index.append("## 補讀及可疑讀數（未核對，僅供定位，不得當作正文）")
-        for n, text in candidates:
+        for n, text in candidates.items():
             index.append(f"### PDF {n}\n\n" + "\n".join("    " + line for line in text.splitlines()))
     manifest = {"folio_version": __version__, "sha256": binding["sha256"], "size": binding["size"],
                 "legacy_origin": legacy, "page_count": len(entries), "labels": [e.label for e in entries]}
@@ -266,48 +300,57 @@ def _documents(doc, entries, volumes, binding, legacy):
             "06 Review log.jsonl": log}
 
 
-def _recover_columns(source, binding, entries, device):
-    """Target only unresolved blank-amount alerts in an existing draft. Never edit that draft."""
+def _recover_pages(source, binding, entries, device):
+    """Recheck only unresolved regions in an existing draft. Keep earlier candidates."""
     from .checkpoint import CheckpointStore
     from .worker import SupervisedGPUWorker
 
-    targets = [e for e in entries if "金額欄連續空白" in e.warning and "金額欄補讀候選" not in e.candidate]
+    targets = [(e, "金額欄連續空白" in e.warning and "金額欄補讀候選" not in e.candidate) for e in entries]
+    targets = [(e, column) for e, column in targets if column or e.regions]
     if not targets:
         return
-    with tempfile.TemporaryDirectory(prefix="folio-columns-") as folder:
+    with tempfile.TemporaryDirectory(prefix="folio-recovery-") as folder:
         store = CheckpointStore(Path(folder), binding, "fast", {})
         worker = SupervisedGPUWorker(source.resolve(), Path(folder), "fast", device,
                                      165, 1850, 165, 300, 3000)
         try:
-            for e in targets:
-                print(f"Checking amount columns on PDF {e.number}", flush=True)
+            for e, column in targets:
+                print(f"Rechecking PDF {e.number} {list(e.regions)} column={column}", flush=True)
                 # Reuse the normal supplemental worker with a disposable checkpoint.
                 # The original OCR text stays in the draft, outside this job.
                 item = PageResult(binding["document_id"], e.number, e.label, None, 0, 0, 0,
                                   "scan", False, "draft", "", {"coverage": {
-                                      "amount_column": True, "checked": True}}, 0, 0, "", "")
+                                      "amount_column": column, "regions": e.regions,
+                                      "checked": True}}, 0, 0, e.body, "")
                 store.save_page(item)
-                status = worker.run_page(e.number, mode="supplement")
-                saved = store.load_page(e.number) if status.get("ok") else None
+                try:
+                    status = worker.run_page(e.number, mode="supplement")
+                    saved = store.load_page(e.number) if status.get("ok") else None
+                except Exception as exc:
+                    print(f"Recovery failed on PDF {e.number}: {type(exc).__name__}", flush=True)
+                    saved = None
                 info = saved.settings["coverage"] if saved else {}
-                if report := info.get("column_report"):
+                report = alternative(saved) if saved else ""
+                if report:
                     e.candidate = report + ("\n\n" + e.candidate if e.candidate else "")
-                    e.reason += "、金額欄候選見 04 索引"
-                elif info.get("column_checked"):
-                    e.reason += "、金額欄補讀無結果"
-                else:
-                    e.reason += "、金額欄補讀失敗"
+                for active, name, key in [(column, "金額欄", "column"), (e.regions, "局部", "region")]:
+                    if active:
+                        done = info.get("column_checked" if key == "column" else "regions_checked")
+                        outcome = "候選見 04 索引" if info.get(key+"_report") else (
+                            "補讀無結果" if done else "補讀失敗")
+                        e.reason += "、" + name + outcome
+                        e.priority = 1
         finally:
             worker.close()
 
 
-def create_handover(source: Path, draft: str, target: Path, *, column_device=None) -> dict:
+def create_handover(source: Path, draft: str, target: Path, *, column_device=None, recovery_device=None) -> dict:
     binding = compute_pdf_binding(source)
     output = free_path(target)
     with fitz.open(source) as doc:
-        entries = parse_draft(doc, binding, draft)
-        if column_device:
-            _recover_columns(source, binding, entries, column_device)
+        entries = parse_draft(doc, binding, draft, scan_regions=bool(recovery_device))
+        if recovery_device or column_device:
+            _recover_pages(source, binding, entries, recovery_device or column_device)
         with new_output(output) as tmp:
             with ZipFile(tmp, "w", compression=ZIP_DEFLATED) as archive:
                 volumes = _images(doc, entries, archive)

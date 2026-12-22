@@ -206,6 +206,7 @@ class CheckpointStore:
         """Scan completed page checkpoints and group flagged pages into plain-language categories."""
         categories: dict[str, list[dict[str, Any]]] = {
             "gaps": [],
+            "regions": [],
             "anomalies": [],
             "forms": [],
             "amounts": [],
@@ -247,7 +248,10 @@ class CheckpointStore:
                 joined = " ".join(warns)
                 # Priority filters can overlap the existing field/fallback categories.
                 priority = False
-                if "疑似漏段" in joined:
+                if "局部影像" in joined or "局部補讀" in joined:
+                    categories["regions"].append(item)
+                    priority = True
+                if "疑似漏段" in joined or "疑似漏行" in joined:
                     categories["gaps"].append(item)
                     priority = True
                 if "異常長串" in joined or "疑似虛構文字" in joined:

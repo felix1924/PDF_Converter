@@ -6,6 +6,13 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.11.0] — 2026-12-22 — Local table and blurred text recovery
+
+- Detect underrepresented grid rows and columns aligned by whitespace. Re-read overlapping strips and retain page positions for each candidate.
+- Compare sharpened and thresholded readings of potentially blurred text. Preserve original readings, existing amount checks and manual edits. Reuse completed passes on resume.
+- Add review filters, a linked recovery summary and a check for conflicting final amounts. Flag candidate pages for image review. Leave the transcript and searchable PDF free of candidate values.
+- Enable automatic local recovery when packaging saved drafts through the UI. Add `--recover` for the equivalent CLI path. Keep `--recover-columns` for the narrower v0.10 workflow.
+
 ## [0.10.0] — 2026-12-22 — Local amount-column recovery
 
 - For suspected blank amount columns, find the ruled columns on the source image, run contrast-enhanced and thresholded OCR, and compare the results with full-page Fast OCR. Conflicts, signs and raw punctuation remain visible.

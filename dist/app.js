@@ -287,6 +287,7 @@ function renderGpuJob(job){
       if(!r.ok)throw Error(d.error||'Could not load pages to check');
       const groups=[
         ['gaps','Possible missing paragraphs or rows'],
+        ['regions','Local recovery of rows, aligned columns or blurred text'],
         ['anomalies','Unusual repetitions or text on nearly blank pages'],
         ['forms','Handwriting, interview answers and form choices'],
         ['revisions','Possible crossed-out values'],
@@ -483,7 +484,7 @@ function review(){
       pack.onclick=exportHandover;
       $('#zip').textContent='Draft ZIP';
       const recover=document.createElement('label');
-      recover.innerHTML='<input type="checkbox" id="recovercolumns" checked> Recheck blank amounts locally';
+      recover.innerHTML='<input type="checkbox" id="recovercolumns" checked> Recheck rows, amounts and blurred text locally';
       $('#zip').after(pack,recover);
     }
     for(const option of $('#page').options){
@@ -494,6 +495,10 @@ function review(){
     queue.setAttribute('aria-label','Review priority');
     const categories=[
       ['Amount column recovery', /金額欄補讀/],
+      ['Row and borderless table recovery', /疑似漏行|對齊欄位/],
+      ['Conflicting final amounts', /末欄金額有異文/],
+      ['Blurred text recovery', /模糊文字/],
+      ['Local recovery issues', /局部補讀失敗|局部補讀未取得|無法檢查局部影像/],
       ['Table gaps / blank amounts', /金額欄連續空白|表格橫線約|無法檢查表格圖像/],
       ['Margin notes / responsibility fields', /頁邊批註|責任分配或選項/],
       ['Possible missing paragraphs / rows', /疑似漏段/],
@@ -636,7 +641,7 @@ async function exportHandover(){
   const filename=stem()+' - AI Handover.zip';
   const recover=$('#recovercolumns').checked;
   lock(true);report('');$('#recovercolumns').disabled=true;
-  $('#exportstatus').textContent=recover?'Checking for blank amounts and preparing review images on this PC…':'Preparing review images and transcript on this PC…';
+  $('#exportstatus').textContent=recover?'Rechecking rows, aligned columns, amounts and blurred text on this PC. Large bundles may take several minutes…':'Preparing review images and transcript on this PC…';
   try{
     const r=await fetch(backendBase+'/api/handover'+(recover?'?recover=1':''),{method:'POST',
       headers:{'Content-Type':'application/octet-stream','X-Folio-Draft-Bytes':String(draft.byteLength)},

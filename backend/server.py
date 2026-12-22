@@ -26,6 +26,7 @@ from .coverage import alternative, export_text
 from .engines import get_gpu_info
 from .exporters import ENGINE_DISPLAY
 from .handover import create_handover
+from .hardware import detect_hardware_profile
 from .visual import visual_markdown
 from .runner import rebuild_exports_from_checkpoints, reprocess_single_page, run_conversion_job
 from .splitter import extract_pdf_pages, inspect_toc, split_pdf_by_bookmarks
@@ -657,7 +658,8 @@ def make_handler(manager: JobManager, dist_dir: Path):
                                 remaining -= len(chunk)
                         dest = Path(folder) / "AI Handover.zip"
                         recover = urllib.parse.parse_qs(parsed.query).get("recover") == ["1"]
-                        create_handover(src, draft, dest, column_device="cpu" if recover else None)
+                        device = detect_hardware_profile().device if recover else None
+                        create_handover(src, draft, dest, recovery_device=device)
                         self._send_file(dest, download_name=dest.name)
                 except (ConnectionError, BrokenPipeError):
                     self.close_connection = True

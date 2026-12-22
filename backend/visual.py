@@ -79,7 +79,7 @@ def strike_through(image, box, partial=False):
     )
 
 
-def _read(fast, gray, angle, roi, name, limit=1440):
+def _read(fast, gray, angle, roi, name, limit=1440, *, cells=False):
     h, w = gray.shape
     rotated = rotate_image_cw(gray, angle)
     rh, rw = rotated.shape
@@ -98,11 +98,11 @@ def _read(fast, gray, angle, roi, name, limit=1440):
     readings = []
     for t, score, bbox in zip(data["rec_texts"], data["rec_scores"], data["rec_boxes"]):
         t = " ".join(t.split())
-        if score < .70 or len(re.findall(r"\w", t)) < 2:
+        if score < .70 or len(re.findall(r"\w", t)) < (1 if cells else 2):
             continue
         rbox = [v/scale + offset for v,offset in zip(bbox, (x,y,x,y))]
         orig = inverse_rotate_bbox(rbox, angle, w, h)
-        if (orig[1] < .065*h or orig[3] > .95*h) and re.fullmatch(r"[\d./ -]+", t):
+        if not cells and (orig[1] < .065*h or orig[3] > .95*h) and re.fullmatch(r"[\d./ -]+", t):
             continue
         readings.append(Reading(t, round(float(score), 4), orig, name))
     return readings

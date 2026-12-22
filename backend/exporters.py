@@ -241,6 +241,8 @@ def export_markdown(
     index_lines = []
     for title, group in (
         ("疑似漏段", [r.pdf_page for r in results_sorted if any("疑似漏段" in w for w in r.warnings)]),
+        ("局部影像待核", [r.pdf_page for r in results_sorted if r.settings.get("coverage", {}).get("regions")]),
+        ("末欄金額有異文", [r.pdf_page for r in results_sorted if any("末欄金額有異文" in w for w in r.warnings)]),
         ("異常長串或疑似虛構文字", [r.pdf_page for r in results_sorted
                             if any("異常長串" in w or "疑似虛構文字" in w for w in r.warnings)]),
         ("手寫／選項覆核", [r.pdf_page for r in results_sorted if any("手寫／選項覆核" in w for w in r.warnings)]),
