@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from decimal import Decimal, localcontext
 import re
 
+from .corrections import Correction, supported_change
 from .recovery import money, _checks
 from .regions import PROBE, REPORT, conflict_pairs, positioned_rows
 from .table_review import _rows
@@ -16,6 +17,7 @@ class Finding:
     kind: str
     position: str = ""
     detail: str = ""
+    change: Correction | None = None
 
 
 LABELS = {
@@ -144,8 +146,13 @@ def _table_findings(markdown, candidate, plain):
             recurring = len(peers) >= 2 and not _repeated_pair(row)
             patterned = recurring and any(1 not in pair for pair in peers)
             if row in conflicts:
-                detail = _conflict(row, conflicts[row], probes[row.top, row.left[-1]], unique, patterned)
-                yield Finding("conflict", row.top, detail)
+                reads = probes[row.top, row.left[-1]]
+                detail = _conflict(row, conflicts[row], reads, unique, patterned)
+                change = None
+                if (unique and patterned and min(triple) > 0 and money(conflicts[row]) > 0
+                        and _product(a, b) == c):
+                    change = supported_change(markdown, rows, row, conflicts[row], reads)
+                yield Finding("conflict", row.top, detail, change)
                 continue
             product = _product(a, b)
             if patterned and min(triple) > 0 and product != c:
@@ -311,11 +318,12 @@ def _strip(doc, archive, n, position):
     return f"![PDF {n} 距頁頂 {position} 附近的原圖]({name})"
 
 
-def assessment_report(doc, entries, archive=None):
+def assessment_report(doc, entries, archive=None, *, by_page=None):
     assessed = []
     totals = Counter()
     for e in entries:
-        findings = assess_readings(e.body, e.candidate, e.warning + " " + e.reason)
+        findings = (by_page[e.number] if by_page is not None else
+                    assess_readings(e.body, e.candidate, e.warning + " " + e.reason))
         if findings:
             assessed.append((e, findings))
             totals.update(f.kind for f in findings)

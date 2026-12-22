@@ -459,7 +459,7 @@ def run_conversion_job(
     handover = {}
     if out_md_path and not cancelled and len(results) == total_doc_pages:
         emit({"phase": "exporting_handover"})
-        handover = automatic_handover(source_pdf, out_md_path)
+        handover = automatic_handover(source_pdf, out_md_path, results)
 
     total_elapsed = round(time.perf_counter() - proc_started, 2)
     engine_counts: dict[str, int] = {}
@@ -593,7 +593,7 @@ def rebuild_exports_from_checkpoints(
     out_pdf = export_searchable_pdf(source_pdf, results, output_dir / f"{stem} - Searchable.pdf") if export_pdf else None
     handover = {}
     if out_md and not partial and len(results) == binding["page_count"]:
-        handover = automatic_handover(source_pdf, out_md)
+        handover = automatic_handover(source_pdf, out_md, results)
     info = {
         "completed_pages": len(results),
         "flagged_pages": sum(bool(r.warnings) for r in results),
@@ -645,6 +645,7 @@ def main() -> None:
                                recovery_device=device if args.recover else None)
         print(f"AI handover: {info['output_handover']} | P1/P2/P3: {info['handover_counts']}")
         print(info["handover_error"] or f"AI transcript: {info['output_transcript']}")
+        print("Automatic transcript corrections:", info["automatic_corrections"])
         return
 
     if args.split_bookmarks:
@@ -683,6 +684,7 @@ def main() -> None:
                 print("AI handover:", s["output_handover"], flush=True)
             if s.get("output_transcript"):
                 print("AI transcript:", s["output_transcript"], flush=True)
+                print("Automatic transcript corrections:", s["automatic_corrections"], flush=True)
             if s.get("handover_error"):
                 print("AI handover warning:", s["handover_error"], flush=True)
             if s["failed_pages"]:

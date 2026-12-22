@@ -6,6 +6,12 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.13.0] — 2026-12-22 — Limited corrections in the AI transcript
+
+- Use saved readings to correct a single integer digit in a table amount when two crop readings, arithmetic, row identity and neighbouring rows agree. Preserve the working draft, searchable PDF and review status.
+- Flag affected pages in the standalone and packaged transcript. Record every change in the local handover. Leave edited, reviewed, unstamped and legacy pages unchanged.
+- Reuse matching page checks during automatic packaging. Make additional OCR optional when packaging a saved draft.
+
 ## [0.12.0] — 2026-12-22 — Automatic recovery assessment
 
 - Add a prioritised recovery report to every handover. Compare saved readings with the current draft and group repeated text, aligned sequences and matching numeric cells. Recalculate subtotals from raw observations.

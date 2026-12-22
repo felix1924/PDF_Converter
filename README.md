@@ -7,7 +7,7 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.12.0
+## Automatic AI handover in 0.13.0
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 
@@ -46,7 +46,7 @@ During local conversion or resume, Folio checks scanned pages for missing table 
 
 Use the Review filters and **Compare OCR readings**. On a complete handover, start with **局部補讀速查** in **04 Verification index.md** when available. The links point to unverified candidates. No candidate replaces the primary reading or enters the PDF text layer. Check the full source, including headings, units, punctuation and signs. Forms, vertical writing and textured backgrounds can trigger these checks. Small or rotated text, closely spaced rows, faint writing and additional tables can still be missed.
 
-For a saved draft, **AI handover from this draft** enables **Recheck rows, amounts and blurred text locally** by default. It uses the local GPU when available and otherwise uses the CPU. Large bundles may take several minutes. Uncheck it to package without OCR. The source draft stays unchanged. For the command line, use the first command for all targeted checks or the second for amount columns alone.
+For a saved draft, **AI handover from this draft** uses saved readings by default. Select **Run extra local OCR for missing readings** to check unresolved areas on the GPU or CPU. This can take several minutes on large bundles. The source draft stays unchanged. For the command line, use the first command for all targeted checks or the second for amount columns alone.
 
 ```powershell
 python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md" --recover
@@ -60,7 +60,17 @@ Start with **07 Recovery assessment.md** in the extracted ZIP. Folio compares ta
 * For a disputed last amount, Folio looks for a unique match on the two preceding, explicit, nonzero two-decimal figures. For up to four conflicts per new page reading it tries grayscale and black-and-white crops at the same location. Ambiguous boxes and poor readings provide no support.
 * Folio tests multiplication only for positive figures in a recurring column pattern. At least two other distinct pairs must multiply exactly to their printed candidates at similar column positions. Before favouring one reading or flagging a mismatch, at least one supporting pair must involve more than multiplication by one. Repeated quantity and amount pairs can represent current and cumulative totals and are excluded. Differences of up to half a cent in a single reading are listed separately as possible rounding. Agreement of both crops and the calculation is a reason to check that reading first. An apparent match can involve a different item, and a printed figure can include adjustments.
 * Identical text, matching sequences of separate lines, matching final three numbers and unique uninterrupted runs of identical amounts are counted separately. Numeric matches still need alignment, name and description checks. For blurred areas Folio compares uniquely aligned readings, highlighting differing numeric tokens and common negations. Unmatched fragments remain available in **04**.
-* In local Review, the assessment above **Compare OCR readings** updates as you edit. The server compares only the current page in memory. Packaging without OCR also assesses saved candidates. Older readings may have no extra crop results. Automatic assessment never marks a page reviewed, changes the evidence text or corrects a disputed amount.
+* In local Review, the assessment above **Compare OCR readings** updates as you edit. The server compares only the current page in memory. Packaging without OCR also assesses saved candidates. Older readings may have no extra crop results. Automatic assessment never marks a page reviewed.
+
+### Limited correction of the AI transcript
+
+Give an authorised AI just **AI Transcript.md** (identical to **02 Transcript.md**). A short note identifies each changed page. Keep the ZIP locally for follow-up. **09 Corrections.jsonl** appears only when a change is applied. It records the original and replacement, physical page, label, item, quantities, row position, image reference and PDF hash. The line number starts at the first line of the page body. **04** and **07** still compare the original readings. The working draft, checkpoints, searchable PDF, P1 priorities and review log remain unchanged.
+
+Only a single differing digit before the decimal point in a positive final amount can change. Folio requires an unambiguous six-cell Markdown row, matching item code, description, unit, quantity and rate, two matching neighbouring rows, an exact product and two existing crop readings that both agree with the new amount. Zero padding on a whole metric length is ignored for description matching. The printed figure could still differ. Check the image before citing it. Names, dates, prose, missing rows, empty fields, signs and fractional digits stay as recorded.
+
+Eligible v0.13 working pages carry an edit-detection checksum tied to the PDF and saved readings. It is not a digital signature. Edited, reviewed, legacy and unstamped pages stay advisory. Rebuilding from compatible, PDF-bound checkpoints can produce a new working draft without repeating OCR. Keep manual edits separately.
+
+The correction step uses only saved text. It starts no OCR, PDF rendering or AI calls. Automatic packaging reuses matching table checks from the conversion job. Normal source checks, review images and initial local OCR still run where required.
 
 ### Comparing versions and logs
 

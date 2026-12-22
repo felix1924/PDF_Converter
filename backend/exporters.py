@@ -12,7 +12,9 @@ from typing import Callable
 import pymupdf as fitz
 
 from .outputs import free_path, label_subset, new_output, publish_text
+from .corrections import recovery_stamp
 from .coverage import alternative, export_text
+from .regions import PROBE
 from .qc import missing_body, review_warnings
 from .visual import visual_markdown
 from .schema import PageResult, TextLine
@@ -165,6 +167,7 @@ def export_markdown(
     uri = source_pdf.resolve().as_uri()
     sections: list[str] = []
     flagged: list[int] = []
+    recovery_stamps: list[str] = []
 
     for r in results_sorted:
         label = r.pdf_label or str(r.pdf_page)
@@ -201,6 +204,10 @@ def export_markdown(
 
         section_text = "\n\n".join(parts)
         if is_full_doc:
+            if (PROBE in candidate and not r.error and not visual and r.engine.startswith("paddleocr_vl")
+                    and binding.get("sha256") and not binding.get("legacy_origin")
+                    and PROBE in r.settings.get("coverage", {}).get("region_report", "")):
+                recovery_stamps.append(recovery_stamp(binding["sha256"], r.pdf_page, section_text))
             sections.append(f"<!-- folio-page -->\n{section_text}")
         else:
             sections.append(section_text)
@@ -213,6 +220,7 @@ def export_markdown(
             header_lines.append(f"<!-- folio-sha256 {binding['sha256']} -->")
         if binding.get("legacy_origin"):
             header_lines.append("<!-- folio-legacy-checkpoint -->")
+        header_lines.extend(recovery_stamps)
         header_lines.append("")
     header_lines.append(f"Source: {source_pdf.name}  ")
     header_lines.append(f"PDF pages: {len(results_sorted)} / {binding['page_count']}  ")

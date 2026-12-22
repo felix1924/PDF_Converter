@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from html import unescape
 import json
 from pathlib import Path
@@ -13,9 +13,11 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import pymupdf as fitz
 
 from . import __version__
-from .assessment import assessment_report
+from .assessment import assess_readings, assessment_report
 from .checkpoint import compute_pdf_binding
+from .corrections import corrected_body, recovery_stamp
 from .coverage import alternative, assess, export_text
+from .qc import review_warnings
 from .regions import REPORT, row_conflicts
 from .outputs import free_path, new_output
 from .schema import PageResult
@@ -35,6 +37,7 @@ class Entry:
     reason: str = ""
     image: str = ""
     regions: dict = field(default_factory=dict)
+    unchanged_recovery: bool = False
 
 
 # Do not equate every field conflict with a failed page. A generic warning
@@ -83,12 +86,25 @@ def _near_amounts(text: str) -> bool:
     return False
 
 
-def _classify(entry: Entry, page: fitz.Page, *, scan_regions=False) -> None:
+def _already_checked(entry: Entry, cached: PageResult | None) -> bool:
+    """Reuse only the conversion job's own checks for matching OCR output."""
+    return (cached is not None and not cached.error and cached.engine.startswith("paddle")
+            and cached.settings.get("coverage", {}).get("tables_checked", False)
+            and entry.body == export_text(cached, cached.markdown or "").strip()
+            and entry.warning.removeprefix("> ") == " ".join(review_warnings(cached))
+            and entry.candidate == alternative(cached))
+
+
+def _classify(entry: Entry, page: fitz.Page, *, scan_regions=False, cached=None) -> None:
     # Apply current safeguards to older exports as well. Do not rewrite edits
     # in the working draft, or inject unverified comparison text into the body.
     plain = unescape(re.sub(r"<[^>\n]+>", " ", entry.body))
     notes = entry.warning
-    if entry.method.startswith("PaddleOCR"):
+    if not entry.method.startswith("PaddleOCR"):
+        table_notes, _ = review_table(page, entry.body)
+        notes += " " + " ".join(table_notes)
+        entry.warning = notes
+    elif scan_regions or not _already_checked(entry, cached):
         engine = "paddle_fast_routed" if "Fast" in entry.method else "paddleocr_vl"
         r = PageResult("", entry.number, entry.label, None, page.rect.width, page.rect.height,
                        0, "scan", False, engine, "", {}, 0, 0, entry.body, plain)
@@ -100,10 +116,6 @@ def _classify(entry: Entry, page: fitz.Page, *, scan_regions=False) -> None:
         entry.warning = notes
         if entry.state != "Reviewed":
             entry.body = export_text(r, entry.body)
-    else:
-        table_notes, _ = review_table(page, entry.body)
-        notes += " " + " ".join(table_notes)
-        entry.warning = notes
 
     required = [why for pattern, why in _IMAGE_RULES if re.search(pattern, notes)]
     if not entry.body.strip() or entry.body.startswith(("〔未能辨認文字", "[No transcribed text]")):
@@ -132,7 +144,7 @@ def _classify(entry: Entry, page: fitz.Page, *, scan_regions=False) -> None:
         "其他覆核提示" if notes.strip() else "未觸發提示")
 
 
-def parse_draft(doc: fitz.Document, binding: dict, text: str, *, scan_regions=False) -> list[Entry]:
+def parse_draft(doc: fitz.Document, binding: dict, text: str, *, scan_regions=False, results=()) -> list[Entry]:
     """Fail closed on unbound, reordered, incomplete or mismatched input."""
     text = text.replace("\r\n", "\n").lstrip("\ufeff")
     end = "\n<!-- folio-pages-end -->"
@@ -144,6 +156,11 @@ def parse_draft(doc: fitz.Document, binding: dict, text: str, *, scan_regions=Fa
     markers = [s for s in header.splitlines() if s.startswith("<!-- folio-sha256")]
     if markers and markers != [f"<!-- folio-sha256 {binding['sha256']} -->"]:
         raise ValueError("PDF version differs from this draft (SHA-256). Choose the original PDF.")
+    stamps = {}
+    for line in header.splitlines():
+        if m := re.match(r"<!-- folio-recovery-v1 (\d+) ", line):
+            stamps.setdefault(m[1], []).append(line)
+    cached = {r.pdf_page: r for r in results if r.document_id == binding["document_id"]}
     entries = []
     for n, section in enumerate(pages, 1):
         page = doc[n-1]
@@ -172,7 +189,9 @@ def parse_draft(doc: fitz.Document, binding: dict, text: str, *, scan_regions=Fa
             warning += " 圖像補讀"
             candidate += ("\n\n" if candidate else "") + "圖像補讀｜" + visual
         entry = Entry(n, label, match[1], match[2], "" if body == "\u200b" else body, warning, candidate)
-        _classify(entry, page, scan_regions=scan_regions)
+        if markers and str(n) in stamps and not marker and REPORT in candidate:
+            entry.unchanged_recovery = stamps[str(n)] == [recovery_stamp(binding["sha256"], n, section)]
+        _classify(entry, page, scan_regions=scan_regions, cached=cached.get(n))
         entries.append(entry)
     return entries
 
@@ -252,10 +271,14 @@ def _documents(doc, entries, volumes, binding, legacy, archive=None):
     candidates = {}
     reasons = {}
     conflicts = []
+    assessments = {}
+    corrections = []
     for e in entries:
         parts = []
         reasons[e.number] = e.reason
         text = e.body or "〔沒有可用正文，須查原圖〕"
+        findings = assess_readings(e.body, e.candidate, e.warning + " " + e.reason)
+        assessments[e.number] = findings
         if "疑似虛構文字" in e.warning and e.state != "Reviewed" and not text.startswith("〔未能辨認文字"):
             parts.append("近空白頁的可疑讀數\n" + text)
             text = "〔近空白頁，可疑讀數另列，須查原圖〕"
@@ -269,8 +292,21 @@ def _documents(doc, entries, volumes, binding, legacy, archive=None):
             parts.append(e.candidate)
         if parts:
             candidates[e.number] = "\n\n".join(parts)
+        notice = ""
+        if (not legacy and e.unchanged_recovery and e.state == "Unreviewed"
+                and e.method.startswith("PaddleOCR-VL") and e.priority == 1 and e.image
+                and text == e.body and not re.search(r"手寫|劃線|刪改|疑似虛構|補讀失敗|補讀中斷", e.warning)):
+            changes = [f.change for f in findings if f.change]
+            if changes:
+                text = corrected_body(text, changes)
+                notice = f" · 自動修訂末欄 {len(changes)} 處（未核，見 09）"
+                for change in changes:
+                    corrections.append({"pdf_page": e.number, "label": e.label, **asdict(change),
+                                        "image": e.image, "sha256": binding["sha256"],
+                                        "basis": "item, unit, neighbours, exact product, grayscale and binary OCR",
+                                        "status": "pending"})
         transcript.append(f'<a id="pdf-{e.number}"></a>\n\n## PDF {e.number} · {e.label} · P{e.priority}\n\n'
-                          f'> {reasons[e.number]}' + (f" · {e.image}" if e.image else "") + "\n\n" + text)
+                          f'> {reasons[e.number]}' + (f" · {e.image}" if e.image else "") + notice + "\n\n" + text)
     if any(REPORT in text for text in candidates.values()):
         index.append("## 局部補讀速查\n\n以下列出有候選文字的頁面，類別可能重疊。補讀結果仍須核對原圖。")
         for label, pages in [
@@ -296,12 +332,26 @@ def _documents(doc, entries, volumes, binding, legacy, archive=None):
     log = "".join(json.dumps({"pdf_page": e.number, "label": e.label, "priority": f"P{e.priority}",
                               "image": e.image, "status": "pending", "scope": "", "source": "",
                               "observation": ""}, ensure_ascii=False) + "\n" for e in entries)
-    return {"01 Start here.md": "先交 02 Transcript.md 給獲授權的 AI。如可使用整個資料夾，請一併提供圖冊、索引及空白核對紀錄。\n\n" + brief,
-            "02 Transcript.md": "\n\n".join(transcript),
-            "04 Verification index.md": "\n\n".join(index),
-            "05 Source.json": json.dumps(manifest, ensure_ascii=False, indent=2),
-            "06 Review log.jsonl": log,
-            "07 Recovery assessment.md": assessment_report(doc, entries, archive)}
+    report = assessment_report(doc, entries, archive, by_page=assessments)
+    manifest["automatic_corrections"] = len(corrections)
+    documents = {}
+    if corrections:
+        notice = (f"02 謄本自動修訂了 {len(corrections)} 個末欄金額，未經目視核實。"
+                  "04、07 仍按修訂前草稿比對。原值及新值見 09 Corrections.jsonl。")
+        brief += "\n" + notice
+        transcript[0] = brief
+        report = report.replace("# 補讀評估", "# 補讀評估\n\n" + notice, 1)
+        documents["09 Corrections.jsonl"] = "".join(
+            json.dumps(row, ensure_ascii=False) + "\n" for row in corrections)
+    documents.update({
+        "01 Start here.md": "先交 02 Transcript.md 給獲授權的 AI。需要核對時才另取相關圖冊及索引。\n\n" + brief,
+        "02 Transcript.md": "\n\n".join(transcript),
+        "04 Verification index.md": "\n\n".join(index),
+        "05 Source.json": json.dumps(manifest, ensure_ascii=False, indent=2),
+        "06 Review log.jsonl": log,
+        "07 Recovery assessment.md": report,
+    })
+    return documents
 
 
 def _recover_pages(source, binding, entries, device):
@@ -337,6 +387,7 @@ def _recover_pages(source, binding, entries, device):
                 report = alternative(saved) if saved else ""
                 if report:
                     e.candidate = report + ("\n\n" + e.candidate if e.candidate else "")
+                    e.unchanged_recovery = False
                 for active, name, key in [(column, "金額欄", "column"), (e.regions, "局部", "region")]:
                     if active:
                         done = info.get("column_checked" if key == "column" else "regions_checked")
@@ -348,11 +399,12 @@ def _recover_pages(source, binding, entries, device):
             worker.close()
 
 
-def create_handover(source: Path, draft: str, target: Path, *, column_device=None, recovery_device=None) -> dict:
+def create_handover(source: Path, draft: str, target: Path, *, column_device=None, recovery_device=None,
+                    results=()) -> dict:
     binding = compute_pdf_binding(source)
     output = free_path(target)
     with fitz.open(source) as doc:
-        entries = parse_draft(doc, binding, draft, scan_regions=bool(recovery_device))
+        entries = parse_draft(doc, binding, draft, scan_regions=bool(recovery_device), results=results)
         if recovery_device or column_device:
             _recover_pages(source, binding, entries, recovery_device or column_device)
         with new_output(output) as tmp:
@@ -373,15 +425,16 @@ def create_handover(source: Path, draft: str, target: Path, *, column_device=Non
         error = f"Standalone transcript unavailable. Use 02 Transcript.md in the ZIP. {exc}"
     counts = Counter(e.priority for e in entries)
     return {"output_handover": str(output), "handover_counts": [counts[i] for i in (1, 2, 3)],
+            "automatic_corrections": documents.get("09 Corrections.jsonl", "").count("\n"),
             "output_transcript": "" if error else str(transcript),
             "handover_volumes": volumes, "handover_error": error}
 
 
-def automatic_handover(source: Path, md: Path) -> dict:
+def automatic_handover(source: Path, md: Path, results=()) -> dict:
     """An optional companion export must never invalidate completed OCR."""
     try:
         target = md.with_name(md.name.removesuffix(" - Folio.md") + " - AI Handover.zip")
-        return create_handover(source, md.read_text(encoding="utf8"), target)
+        return create_handover(source, md.read_text(encoding="utf8"), target, results=results)
     except Exception as exc:
         return {"output_handover": "", "output_transcript": "", "handover_counts": [], "handover_volumes": 0,
-                "handover_error": f"{type(exc).__name__}: {exc}"}
+                "automatic_corrections": 0, "handover_error": f"{type(exc).__name__}: {exc}"}

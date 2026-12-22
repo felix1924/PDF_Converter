@@ -254,7 +254,7 @@ function renderGpuJob(job){
     `<progress max="100" value="${pct}"></progress>`+
     `<div class="gpustats"><span title="Conversion quality mode">Quality: <b>${esc(modeNames[job.mode]||job.mode)}</b></span><span>Pages: <b>${job.completed}/${job.total_target||'—'}</b></span><span title="Real wall-clock average including slow pages and auto-recoveries">Real pace: <b>${job.avg_page_s?job.avg_page_s.toFixed(1)+'s/page':'Calculating…'}</b></span><span title="Estimated remaining time based on real pace">Est. left: <b>${running?fmtTime(job.eta_s):(incomplete?'Paused':'Done')}</b></span></div>`+
     pageCard+feedHtml+
-    (job.has_handover&&job.summary?.handover_counts?`<p class="handover-note">Start with AI Transcript .md. The ZIP includes ${job.summary.handover_volumes} source PDF part(s) and a page index. No upload made.<br>Check image / check details / general: <b>${job.summary.handover_counts.join(' / ')}</b> pages.</p>`:'')+
+    (job.has_handover&&job.summary?.handover_counts?`<p class="handover-note">Start with AI Transcript .md. ${job.summary.automatic_corrections ? 'Automatic amount corrections pending review in 09 Corrections.jsonl: '+Number(job.summary.automatic_corrections)+'. ' : ''}The ZIP includes ${job.summary.handover_volumes} source PDF part(s) and a page index. No upload made.<br>Check image / check details / general: <b>${job.summary.handover_counts.join(' / ')}</b> pages.</p>`:'')+
     (job.summary?.handover_error?'<p class="warning">AI handover: '+esc(job.summary.handover_error)+'</p>':'')+
     `<div class="row">`+
     handoverLinks(job)+
@@ -485,7 +485,7 @@ function review(){
       pack.onclick=exportHandover;
       $('#zip').textContent='Draft ZIP';
       const recover=document.createElement('label');
-      recover.innerHTML='<input type="checkbox" id="recovercolumns" checked> Recheck rows, amounts and blurred text locally';
+      recover.innerHTML='<input type="checkbox" id="recovercolumns"> Run extra local OCR for missing readings (optional)';
       $('#zip').after(pack,recover);
     }
     for(const option of $('#page').options){
@@ -682,7 +682,7 @@ async function exportHandover(){
       body:new Blob([draft,record.file])});
     if(!r.ok)throw Error((await r.json()).error||'Cannot package this draft.');
     download(await r.blob(),filename);
-    $('#exportstatus').textContent='Open 07 Recovery assessment.md for differences and 04 Verification index.md for raw readings. Your edits are in 02 Transcript.md.';
+    $('#exportstatus').textContent='Start with 02 Transcript.md. Any automatic changes are in 09 Corrections.jsonl. See 07 for differences and 04 for raw readings.';
   }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false);$('#recovercolumns').disabled=false}
 }
 async function exportZip(){
