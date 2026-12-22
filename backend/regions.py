@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter
+from dataclasses import dataclass
 from itertools import combinations, product
 
 import cv2
@@ -11,6 +12,7 @@ import numpy as np
 import pymupdf as fitz
 
 from .table_review import _rows
+from .recovery import money
 
 
 def _spans(indices, gap=1):
@@ -226,38 +228,98 @@ def recover_regions(page, markdown, plan, fast):
             reports.append(f"模糊文字｜距頁頂 {a:.1%}–{b:.1%}，兩次均用同一模型。"
                            "\n銳化\n" + "\n".join(variants[0] or ["未讀到"]) +
                            "\n黑白\n" + "\n".join(variants[1] or ["未讀到"]))
-    return REPORT + "\n\n" + "\n\n".join(reports) if reports else ""
+    if not reports:
+        return ""
+    report = REPORT + "\n\n" + "\n\n".join(reports)
+    return recheck_conflicts(gray, markdown, report, fast)
+
+
+@dataclass(frozen=True)
+class PositionedRow:
+    top: str
+    left: tuple[str, ...]
+    cells: tuple[str, ...]
+
+    def triple(self):
+        if len(self.cells) >= 3:
+            a, b, c = map(money, self.cells[-3:])
+            if a and b and c is not None:
+                return a, b, c
+        return None
+
+
+def positioned_rows(candidate):
+    """Parse only Folio's positioned table readings, including v0.11 drafts."""
+    if REPORT not in candidate:
+        return
+    for line in candidate.splitlines():
+        match = re.fullmatch(r"(\d{1,3}\.\d%)  (\[.*)", line)
+        if not match or float(match[1][:-1]) > 100:
+            continue
+        left, cells = [], []
+        for part in match[2].split(" | "):
+            token = re.fullmatch(r"\[(\d{1,3}\.\d%)\] (.+)", part)
+            if not token or float(token[1][:-1]) > 100:
+                break
+            left.append(token[1])
+            cells.append(token[2])
+        else:
+            yield PositionedRow(match[1], tuple(left), tuple(cells))
+
+
+def conflict_pairs(markdown, candidate):
+    """Match on two explicit numbers. A match alone does not identify the item."""
+    if REPORT not in candidate:
+        return
+    known = {}
+    for row in _rows(markdown):
+        if len(row) >= 3:
+            a, b = map(money, row[-3:-1])
+            if a and b:
+                known.setdefault((a, b), []).append(row[-1])
+    for row in positioned_rows(candidate):
+        triple = row.triple()
+        if triple:
+            values = known.get(triple[:2], [])
+            if len(values) == 1 and money(values[0]) not in (None, triple[2]):
+                yield row, values[0]
 
 
 def row_conflicts(markdown, candidate):
-    """Compare the final three cells, only where the draft supplies a unique match.
+    return [f"距頁頂 {row.top}，前兩數同為 {row.cells[-3]} 及 {row.cells[-2]}，"
+            f"草稿末欄 {value}，補讀末欄 {row.cells[-1]}。"
+            for row, value in conflict_pairs(markdown, candidate)]
 
-    Use the recorded coordinates so the same check works after editing a draft.
-    Shared quantity and price do not prove that two entries are the same item.
-    """
-    from .recovery import money
 
-    if REPORT not in candidate:
-        return []
-    known = {}
-    for row in _rows(markdown):
-        if len(row) < 3:
+PROBE = "末欄局部重讀"
+
+
+def recheck_conflicts(gray, markdown, report, fast):
+    """Read the disputed cell twice. Reject nearby rows and ambiguous boxes."""
+    from .visual import _read
+
+    h, w = gray.shape
+    notes = []
+    for row, _ in list(conflict_pairs(markdown, report))[:4]:
+        x, y = float(row.left[-1][:-1])/100, float(row.top[:-1])/100
+        left, top = max(0, round((x-.045)*w)), max(0, round((y-.026)*h))
+        patch = gray[top:round((y+.026)*h), left:round((x+.12)*w)]
+        if min(patch.shape) < 15:
             continue
-        a, b, c = map(money, row[-3:])
-        if a and b and c is not None:
-            known.setdefault((a, b), []).append(row[-1])
-    conflicts = []
-    for line in candidate.splitlines():
-        match = re.fullmatch(r"(\d{1,3}\.\d%)  (\[.*)", line)
-        if not match:
-            continue
-        cells = match[2].split(" | ")
-        if len(cells) < 3:
-            continue
-        last = [re.sub(r"^\[\d{1,3}\.\d%\] ", "", item) for item in cells[-3:]]
-        a, b, c = map(money, last)
-        values = known.get((a, b), [])
-        if len(values) == 1 and c is not None and c != money(values[0]):
-            conflicts.append(f"距頁頂 {match[1]}，前兩數同為 {last[0]} 及 {last[1]}，"
-                             f"草稿末欄 {values[0]}，補讀末欄 {last[2]}。")
-    return conflicts
+        values = []
+        for binary in (False, True):
+            try:
+                source = cv2.threshold(patch, 155, 255, cv2.THRESH_BINARY)[1] if binary else patch
+                image = cv2.resize(source, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+                boxes = _read(fast, image, 0, (0, 0, 1, 1), "amount", 1600, cells=True)
+                hits = [r for r in boxes if abs((left+r.box[0]/2)/w-x) <= .010
+                        and abs((top+(r.box[1]+r.box[3])/4)/h-y) <= .0035]
+                if len(hits) == 1 and hits[0].score >= .82 and money(hits[0].text) is not None:
+                    values.append(hits[0].text)
+                else:
+                    values.append("未能判讀")
+            except Exception:
+                # An optional extra check must not discard recovered rows.
+                values.append("重讀失敗")
+        notes.append(f"{PROBE} {row.top} [{row.left[-1]}] 灰階 {values[0]} | 黑白 {values[1]}")
+    return report + ("\n\n" + "\n".join(notes) if notes else "")

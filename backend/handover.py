@@ -13,6 +13,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 import pymupdf as fitz
 
 from . import __version__
+from .assessment import assessment_report
 from .checkpoint import compute_pdf_binding
 from .coverage import alternative, assess, export_text
 from .regions import REPORT, row_conflicts
@@ -215,7 +216,7 @@ def _images(doc, entries, archive, *, max_bytes=16*1024*1024, max_pages=40):
     return part
 
 
-def _documents(doc, entries, volumes, binding, legacy):
+def _documents(doc, entries, volumes, binding, legacy, archive=None):
     counts = Counter(e.priority for e in entries)
     provenance = ("舊草稿或舊檢查點沒有原始雜湊紀錄。指紋只識別今次打包所用的 PDF。"
                   if legacy else "今次原 PDF 指紋與草稿紀錄相符。")
@@ -237,6 +238,7 @@ def _documents(doc, entries, volumes, binding, legacy):
 8. 在 06 Review log.jsonl 的工作副本逐頁記錄。status 用 pending（未核）、text（只讀文字）、partial（只看局部）、full（已看整頁）或 unreadable（無法判讀）。目視核對要填 scope、source 和 observation，分別說明範圍、圖冊或原卷位置及實際所見。只有文字檔時自行建立相同記錄。分開統計各狀態，列出未核 P1。讀過頁腳或檔名不能當作目視核對。
 9. 分開陳述原文、當事人主張、推論和待證事項。逐頁核對表頭、期間、單位、申請及核准欄。重複附卷未必重複入帳，票面未證兌現，簽名未證責任或單價。不得將推論寫成已核實事實。
 10. 04 索引如列出局部補讀，請按原頁位置對照 03 圖冊。對齊文字未必屬同一行，銳化與黑白補讀可能同時出錯。請記錄實際看見的差異，勿按補讀次數判定正確。
+11. 查補讀差異時先看 07 Recovery assessment.md。優先處理末欄異文及乘積不符的行。08 圖片只顯示爭議行附近，表頭及完整上下文須回查 03 或原卷。自動評估不算目視覆核。
 """
     transcript = [brief, "## 工作謄本 · 未逐字核證",
                   "本檔可獨立閱讀。未附圖片時，列出所需的 03 檔名和節錄頁。提示及補讀候選不屬原文。"]
@@ -245,7 +247,8 @@ def _documents(doc, entries, volumes, binding, legacy):
         transcript.append("## 原卷書籤\n\n" + "\n".join(
             f"{'  ' * (level-1)}- [PDF {n}](#pdf-{n})　{title.replace(chr(10), ' ')}"
             for level, title, n in toc if 1 <= n <= len(entries)))
-    index = ["# 覆核索引", "每頁只計一次。頁序為原 PDF 實體頁碼，節錄位置另列。覆核狀態沿用草稿。"]
+    index = ["# 覆核索引", "每頁只計一次。頁序為原 PDF 實體頁碼，節錄位置另列。覆核狀態沿用草稿。",
+             "[先看補讀評估及爭議行原圖](07%20Recovery%20assessment.md)"]
     candidates = {}
     reasons = {}
     conflicts = []
@@ -297,7 +300,8 @@ def _documents(doc, entries, volumes, binding, legacy):
             "02 Transcript.md": "\n\n".join(transcript),
             "04 Verification index.md": "\n\n".join(index),
             "05 Source.json": json.dumps(manifest, ensure_ascii=False, indent=2),
-            "06 Review log.jsonl": log}
+            "06 Review log.jsonl": log,
+            "07 Recovery assessment.md": assessment_report(doc, entries, archive)}
 
 
 def _recover_pages(source, binding, entries, device):
@@ -356,7 +360,7 @@ def create_handover(source: Path, draft: str, target: Path, *, column_device=Non
                 volumes = _images(doc, entries, archive)
                 header = draft.split("<!-- folio-page -->", 1)[0]
                 legacy = "<!-- folio-sha256 " not in header or "<!-- folio-legacy-checkpoint -->" in header
-                documents = _documents(doc, entries, volumes, binding, legacy)
+                documents = _documents(doc, entries, volumes, binding, legacy, archive)
                 for name, text in documents.items():
                     archive.writestr(name, text.encode("utf8"))
     # Keep the single upload directly accessible, even outside the UI.

@@ -477,6 +477,7 @@ function review(){
   clearPreview();if(!record?.pages.length)return;
   $('#review').hidden=false;$('#review').innerHTML='<div class="cardhead"><span class="iconbox">'+icon('bookopen')+'</span><div><h2>Review & export</h2><p>Check the transcript against the original. Add descriptions for visual evidence.</p></div></div><div class="reviewtools"><select id="page" aria-label="PDF page">'+record.pages.map((_,i)=>'<option value="'+i+'">PDF page '+(i+1)+' of '+record.pages.length+'</option>').join('')+'</select><p id="method"></p></div><p id="warning" class="warning" hidden></p><div class="reproctools" id="compare"></div><div class="panes"><div><h3 id="sourceTitle">Original page</h3><div class="paperpreview" id="original"></div></div><div id="peerPane" hidden><h3 id="peerTitle"></h3><div class="paperpreview" id="peer"></div></div><div id="transcript"><label for="body">Markdown transcript</label><textarea dir="auto" spellcheck="false" id="body"></textarea></div></div><div class="row footeractions"><button id="checked"></button><button class="primary" id="md">Download .md</button><button id="zip">Download ZIP</button></div><p id="exportstatus" role="status"></p>';
   $('#page').onchange=e=>{index=Number(e.target.value);showPage()};$('#body').oninput=e=>{record.pages[index].body=e.target.value;record.pages[index].edited=true;record.pages[index].checked=false;checkBtn()};
+  $('#body').addEventListener('input',()=>updateAssessment(record.pages[index],400));
   if(record.boundDraft){
     if(backendBase&&record.file){
       const pack=document.createElement('button');
@@ -569,6 +570,35 @@ function review(){
   showPage();
 }
 function checkBtn(){const yes=record.pages[index].checked;$('#checked').textContent=yes?'Reviewed ✓':'Mark as reviewed';$('#checked').setAttribute('aria-pressed',yes)}
+let assessmentTimer, assessmentRequest;
+function updateAssessment(page, delay=0){
+  clearTimeout(assessmentTimer);
+  assessmentRequest?.abort();
+  const note=$('#assessment');
+  if(!note)return;
+  note.textContent='';
+  note.hidden=true;
+  if(!page?.alternative || !/局部補讀候選|金額欄補讀候選/.test(page.alternative))return;
+  if(!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(backendBase))return;
+  const controller=new AbortController();
+  assessmentRequest=controller;
+  assessmentTimer=setTimeout(async()=>{
+    try{
+      const r=await fetch(backendBase+'/api/assess-reading',{method:'POST',signal:controller.signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({body:page.body,candidate:page.alternative})});
+      if(!r.ok)throw Error();
+      const result=await r.json();
+      if(controller.signal.aborted || !result.summary)return;
+      note.textContent=['自動評估（未核實）　'+result.summary,...result.conflicts].join('\n');
+      note.hidden=false;
+    }catch{
+      if(!controller.signal.aborted){
+        note.textContent='Automatic assessment unavailable. Compare the readings with the original.';
+        note.hidden=false;
+      }
+    }
+  },delay);
+}
 async function showPage(){
   const version=++previewVersion,owner=record,number=index+1,p=owner.pages[index];
   $('#page').value=index;$('#method').textContent=p.method;$('#warning').textContent=p.note;
@@ -579,10 +609,14 @@ async function showPage(){
     reading.id='fastReading';
     reading.innerHTML='<summary>Compare OCR readings · unverified, separate from transcript</summary><pre></pre>';
     $('#transcript').prepend(reading);
+    const note=document.createElement('p');
+    note.id='assessment';note.className='warning';note.style.whiteSpace='pre-line';
+    reading.before(note);
   }
   reading.open=false;
   reading.hidden=!p.alternative;
   reading.querySelector('pre').textContent=p.alternative||'';
+  updateAssessment(p);
   const guide=n=>visualGuide(owner.pages[n-1].body,n,owner.pages.length);
   const bar=$('#compare'),peerPane=$('#peerPane');
   const active=()=>version===previewVersion&&owner===record;
@@ -648,7 +682,7 @@ async function exportHandover(){
       body:new Blob([draft,record.file])});
     if(!r.ok)throw Error((await r.json()).error||'Cannot package this draft.');
     download(await r.blob(),filename);
-    $('#exportstatus').textContent='Open 02 Transcript.md for your edits. Check 04 Verification index.md for any alternative readings. No upload made.';
+    $('#exportstatus').textContent='Open 07 Recovery assessment.md for differences and 04 Verification index.md for raw readings. Your edits are in 02 Transcript.md.';
   }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false);$('#recovercolumns').disabled=false}
 }
 async function exportZip(){

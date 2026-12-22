@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .assessment import assess_readings, summary
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding, file_sha256
 from .coverage import alternative, export_text
 from .engines import get_gpu_info
@@ -636,6 +637,23 @@ def make_handler(manager: JobManager, dist_dir: Path):
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+
+            if path == "/api/assess-reading":
+                # One page in memory only. Never reopen a file from supplied text.
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 2 * 1024 * 1024:
+                        raise ValueError("Expected one page")
+                    data = json.loads(self.rfile.read(length))
+                    if not isinstance(data, dict) or not all(
+                            isinstance(data.get(k), str) for k in ("body", "candidate")):
+                        raise ValueError("Expected draft text and OCR reading")
+                    items = assess_readings(data["body"], data["candidate"])
+                    self._send_json({"summary": summary(items), "conflicts": [
+                        f.position + " " + f.detail for f in items if f.kind == "conflict"]})
+                except (ValueError, TypeError, RecursionError):
+                    self._send_json({"error": "Invalid page reading"}, status=400)
+                return
 
             if path == "/api/handover":
                 # A reopened or edited draft need not have an associated local job.

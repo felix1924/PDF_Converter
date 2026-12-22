@@ -7,7 +7,7 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.11.0
+## Automatic AI handover in 0.12.0
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 
@@ -52,6 +52,15 @@ For a saved draft, **AI handover from this draft** enables **Recheck rows, amoun
 python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md" --recover
 python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md" --recover-columns
 ```
+
+### Automatic assessment of recovered readings
+
+Start with **07 Recovery assessment.md** in the extracted ZIP. Folio compares table rows, paired blur readings and amount checks with the current draft. It puts disputed amounts first, with links to the original page extracts and **04 Verification index.md**. **08-row-*.png** files show the surrounding printed rows where available. Check the header and units on the full page. The queue covers local recovery only. Existing page priorities, raw readings and pending review status are preserved.
+
+* For a disputed last amount, Folio looks for a unique match on the two preceding, explicit, nonzero two-decimal figures. For up to four conflicts per new page reading it tries grayscale and black-and-white crops at the same location. Ambiguous boxes and poor readings provide no support.
+* Folio tests multiplication only for positive figures in a recurring column pattern. At least two other distinct pairs must multiply exactly to their printed candidates at similar column positions. Before favouring one reading or flagging a mismatch, at least one supporting pair must involve more than multiplication by one. Repeated quantity and amount pairs can represent current and cumulative totals and are excluded. Differences of up to half a cent in a single reading are listed separately as possible rounding. Agreement of both crops and the calculation is a reason to check that reading first. An apparent match can involve a different item, and a printed figure can include adjustments.
+* Identical text, matching sequences of separate lines, matching final three numbers and unique uninterrupted runs of identical amounts are counted separately. Numeric matches still need alignment, name and description checks. For blurred areas Folio compares uniquely aligned readings, highlighting differing numeric tokens and common negations. Unmatched fragments remain available in **04**.
+* In local Review, the assessment above **Compare OCR readings** updates as you edit. The server compares only the current page in memory. Packaging without OCR also assesses saved candidates. Older readings may have no extra crop results. Automatic assessment never marks a page reviewed, changes the evidence text or corrects a disputed amount.
 
 ### Comparing versions and logs
 

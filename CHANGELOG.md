@@ -6,6 +6,13 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.12.0] — 2026-12-22 — Automatic recovery assessment
+
+- Add a prioritised recovery report to every handover. Compare saved readings with the current draft and group repeated text, aligned sequences and matching numeric cells. Recalculate subtotals from raw observations.
+- Flag different numbers and negations in paired blur readings. Keep unmatched readings available for image checks.
+- Re-read disputed table amounts in two local crops, check for recurring multiplication patterns and include source strips for comparison. Retain both versions and all original page priorities.
+- Refresh the per-page assessment after edits in local Review without rerunning OCR.
+
 ## [0.11.0] — 2026-12-22 — Local table and blurred text recovery
 
 - Detect underrepresented grid rows and columns aligned by whitespace. Re-read overlapping strips and retain page positions for each candidate.
