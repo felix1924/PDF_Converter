@@ -6,6 +6,12 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.15.0] — 2026-12-22 — Document classification and on-demand handover
+
+- Add **10 Document index.md** to full handovers. Classify bookmark titles and estimate unbookmarked sections from bilingual headings. Keep uncertain sections selectable and show P1 and missing-text counts.
+- Select documents by category, title, ID or physical page in the local app. Download the index or a scoped Markdown file from a completed job or saved transcript. The same functionality is available through `python -m backend.documents`.
+- Preserve physical page order, source labels, warnings, image references and compact table instructions. No additional PDF reads, OCR or model calls are needed for selection.
+
 ## [0.14.0] — 2026-12-22 — Compact AI transcripts
 
 - Compact eligible HTML tables and repeated page notes in the AI transcript. Retain explicit page references, priorities and critical amount warnings.

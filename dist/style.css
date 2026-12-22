@@ -16,3 +16,35 @@
 .handover-link{display:inline-flex;align-items:center;padding:9px 12px;border-radius:8px;background:#f2f0ff;color:#403580;border:1px solid #d8d1f6;font-size:.85rem;font-weight:600;text-decoration:none}
 .handover-link:hover{background:#e7e2ff}
 .handover-note{font-size:.88rem;line-height:1.6;margin:10px 0}
+#documents{width:min(810px,calc(100vw - 24px));max-height:92dvh}
+#documents[open]{display:flex;flex-direction:column;gap:12px}
+#documents .dialoghead,#docscope{margin:0}
+#documents .docbar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+#docsource{flex:1;min-width:140px;overflow-wrap:anywhere;font-size:.93rem}
+#docscope,#docstatus,#docmatches{font-size:.85rem;color:#59576c}
+#documents input:not([type=checkbox]),#doctype{font:inherit;font-size:.9rem;background:white;color:inherit;padding:10px;border:1px solid #d9d7e4;border-radius:8px;min-width:0}
+#docquery{flex:1 1 190px}#doctype{width:auto;max-width:100%}
+#documents .docbulk{justify-content:flex-start}
+#documents .docbulk button,#docindex{padding:7px 10px;font-size:.85rem}
+#docmatches{margin-left:auto}
+#doclist{border:1px solid var(--line);border-radius:10px;max-height:42dvh;min-height:90px;overflow:auto;overscroll-behavior:contain}
+#doclist label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px;cursor:pointer}
+#doclist label+label{border-top:1px solid var(--line)}
+#doclist label:hover{background:#faf9ff}#doclist label:has(input:checked){background:var(--pale)}
+#doclist input{accent-color:var(--violet);width:16px;height:16px}
+#doclist b,#doclist small{display:block;overflow-wrap:anywhere;line-height:1.45}
+#doclist b{font-size:.9rem}#doclist small{color:#626075;margin-top:3px;font-size:.79rem}
+#doclist strong{font-size:.82rem;color:#514395;font-variant-numeric:tabular-nums}
+.docmanual{font-size:.86rem;font-weight:600;margin-bottom:-5px}
+#documents button:disabled{cursor:default}
+@media(max-width:560px),(max-height:620px){
+  #documents[open]{display:block;padding:15px}
+  #documents>*+*{margin-top:10px}
+  #documents #docscope{margin-top:8px}
+  #doclist{height:34dvh;min-height:155px}
+  .docmanual{display:block}
+  #docpages,#doctype,#docexport{width:100%}
+  #doclist label{gap:5px 10px;padding:10px}
+  #doclist input{grid-row:1/3}
+  #doclist strong{grid-column:2}
+}

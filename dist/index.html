@@ -9,9 +9,11 @@
 <div class="grid"><div class="maincol"><section class="card source"><div class="cardhead"><span class="iconbox"><i data-icon="files"></i></span><div><h2>Source document</h2><p>Import a PDF to start your conversion.</p></div></div>
 <input type="file" id="file" accept=".pdf,application/pdf" hidden>
 <input type="file" id="draftfile" accept=".md,text/markdown" hidden>
+<input type="file" id="transcriptfile" accept=".md,text/markdown" hidden>
 <div class="drop" id="drop"><div class="file-art" aria-hidden="true"><b class="backdoc"></b><b class="paper"></b><b class="frontdoc"><span>PDF</span><em></em><em></em></b><strong>↑</strong></div><h3>Drop your PDF here</h3><p>or browse a file from your device</p><button class="primary" id="browse"><i data-icon="upload"></i>Choose PDF</button></div>
 <div id="selection" hidden></div>
 <div class="supported"><span><i data-icon="type"></i>Text</span><span><i data-icon="scan"></i>Scans</span><span><i data-icon="chart"></i>Charts</span><span><i data-icon="image"></i>Photos</span></div></section>
+<section class="sample" id="picktranscript" hidden><div class="sampleicon"><i data-icon="files"></i></div><div><h3>Choose documents</h3><p>Make a smaller handover from a saved AI transcript.</p></div><button id="opentranscript">Open AI transcript</button></section>
 <section class="sample"><div class="sampleicon"><i data-icon="bookopen"></i></div><div><h3>Try a sample bundle</h3><p>Explore a mixed-language case file.</p></div><button id="sample">Load sample</button></section>
 </div><section class="card settings"><div class="settingshead"><i data-icon="sliders"></i><h2>Conversion settings</h2></div>
 <div class="setting"><label for="engine">Processing quality</label><div class="selectbox"><select id="engine"><option value="browser">Basic Offline Mode (No GPU Required)</option></select></div><small id="enginehelp">Runs in your browser. Double-click start_folio_gpu.bat for High Accuracy AI.</small></div>
@@ -27,4 +29,15 @@
 <div id="history" hidden><div class="intro"><div class="eyebrow"><span></span>Document workspace</div><h1>Session history</h1><p>Reopen conversions from this tab. Closing or refreshing the tab clears this list.</p></div><section id="records" class="card"></section></div>
 <div id="alert" role="alert" hidden></div><div id="live" class="sr" aria-live="polite"></div></main></div></div>
 <dialog id="dialog"><div class="dialoghead"><h2 id="dialogtitle"></h2><button class="iconbtn" id="close" aria-label="Close dialog"><i data-icon="x"></i></button></div><div id="dialogbody"></div></dialog>
+<dialog id="documents" aria-labelledby="doctitle">
+  <div class="dialoghead"><h2 id="doctitle">Choose documents</h2><button class="iconbtn" id="docclose" aria-label="Close document picker"><i data-icon="x"></i></button></div>
+  <div class="docbar"><strong id="docsource"></strong><button id="docindex">Download index</button></div>
+  <p id="docscope">Check inferred page ranges before sharing. The selection contains text only. P1 pages still require images from the original ZIP.</p>
+  <div class="docbar"><input id="docquery" type="search" aria-label="Filter documents" placeholder="Filter titles, groups or IDs"><select id="doctype" aria-label="Category"></select></div>
+  <div class="docbar docbulk"><button id="docall">Select shown</button><button id="docclear">Clear selection</button><span id="docmatches"></span></div>
+  <div id="doclist" role="group" aria-label="Document list"></div>
+  <label for="docpages" class="docmanual">Add document IDs or original PDF pages</label>
+  <input id="docpages" placeholder="e.g. D003, D012, 22, 83-90" autocomplete="off">
+  <div class="docbar docbottom"><span id="docstatus" role="status"></span><button id="docexport" class="primary" disabled>Download selected .md</button></div>
+</dialog>
 <script src="./vendor/fflate.js"></script><script src="./vendor/ocr/tesseract.min.js"></script><script type="module" src="./app.js"></script></body></html>

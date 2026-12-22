@@ -1,4 +1,5 @@
 import {icons,icon} from './icons.js';
+import {documentPicker,isLocalServer} from './documents.js';
 import {openPDF,renderPage,extractPage,imageName,markdown} from './extract.js';
 import {readWorkingDraft,verifyDraftSource,visualGuide} from './working-draft.js';
 icons();
@@ -25,6 +26,7 @@ function syncEngineUI(){
   $('#visualWrap').hidden=gpu;
   $('#pdfExportWrap').hidden=!gpu;
   if($('#outputDirWrap'))$('#outputDirWrap').hidden=!backendBase;
+  $('#picktranscript').hidden=!isLocalServer(backendBase);
   $('#gpuAdvanced').hidden=!backendBase;
   syncOutputDirUI();
   const wantPdf=gpu && $('#exportpdf').getAttribute('aria-checked')==='true';
@@ -108,9 +110,11 @@ $('#languages').onclick=()=>{
 document.querySelectorAll('[data-guide]').forEach(b=>{b.setAttribute('aria-label','Conversion guide');b.onclick=()=>modal('Quick guide (no tech background needed)','<div class="guide"><h3>1. Recommended workflow for large bundles</h3><p>Use <b>High Accuracy AI</b> to turn your bundle into a <b>Searchable PDF</b> (for Ctrl+F in Acrobat) and an AI-ready <b>Markdown (.md)</b> index. When you find the key contentious pages, use <b>Extract .pdf for Gemini</b> or <b>Split by PDF Bookmarks</b> to pull out crisp original pages for deep reading.</p><h3>2. Pausing and resuming anytime</h3><p>Every finished page is saved automatically on your PC. Click <b>Pause &amp; save progress</b> whenever you want to stop. Later—even after closing the browser or restarting your PC—open <b>Session history</b> and click <b>Resume</b>.</p><h3>3. What "Pages to check" means</h3><p>Pages to check are <b>not failures</b>. Folio automatically highlights pages with possible number/percentage quirks, Simplified Chinese characters, drawings/blank scans, or pages auto-recovered after the 120-second limit. Click <b>Pages to check</b> anytime to see the exact breakdown.</p><h3>4. Where your files are saved</h3><p>Use <b>Choose folder…</b> in Conversion settings to save finished Searchable PDF, Markdown, and split PDFs directly into your case folder (temporary progress checkpoints stay hidden inside Folio). Click <b>Open output folder</b> anytime to jump straight there in File Explorer.</p></div>')});
 $('#mode').onchange=()=>{const m=$('#mode').value;$('#modehelp').textContent={auto:'Use embedded text and OCR for scans.',ocr:'Read the rendered image of every page.',native:'Read only the existing PDF text layer.'}[m];$('#languages').disabled=m==='native'};
 $('#visual').onclick=e=>{const b=e.currentTarget;b.setAttribute('aria-checked',b.getAttribute('aria-checked')!=='true')};
+documentPicker(()=>backendBase,download,report);
 function handoverLinks(job){
   const base=backendBase+'/api/jobs/'+encodeURIComponent(job.job_id)+'/download/';
-  return (job.has_transcript?'<a class="handover-link" href="'+base+'transcript">AI Transcript .md</a>':'')+
+  return (job.has_transcript&&isLocalServer(backendBase)?'<button class="handover-link" data-pickjob="'+esc(job.job_id)+'" data-source="'+esc(job.filename)+'">Choose documents</button>':'')+
+    (job.has_transcript?'<a class="handover-link" href="'+base+'transcript">AI Transcript .md</a>':'')+
     (job.has_handover?'<a class="handover-link" href="'+base+'handover">AI Handover ZIP</a>':'');
 }
 function navigate(view){

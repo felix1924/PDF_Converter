@@ -7,11 +7,11 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.14.0
+## Automatic AI handover in 0.15.0
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 
-* **AI Transcript.md** is the first file to give an authorised AI. It contains the reading instructions, available bookmarks, physical PDF page numbers, PDF labels, review priorities and references to the image parts. It is a derivative for reading. Keep the original PDF and Folio.md for review and editing.
+* **AI Transcript.md** covers the whole bundle. For a focused question, start with the document index or a selection below. The full transcript contains reading instructions, available bookmarks, physical PDF page numbers, PDF labels, review priorities and references to the image parts. Keep the original PDF and Folio.md for review and editing.
 * **AI Handover.zip** contains the same transcript as **02 Transcript.md**, **01 Start here.md**, **04 Verification index.md** and **03 Source pages** PDF parts when needed. The index covers all pages and separates unverified readings from primary text. If the AI asks for a particular part, supply just that PDF. Each image has a footer with the physical page number, PDF label, part and position. These scaled JPEGs are for reference. Inspect the original PDF for fine detail or an exact copy.
 
 P1 requires an image check before reliance. Examples include missing text, possible handwriting, alternative readings and certain number conflicts. P2 flags details to verify such as dates, amounts or table alignment. P3 is general review. These priorities do not measure transcription accuracy. Any tier may contain errors. The files include confidential text and images without anonymisation. OCR runs locally. Folio does not upload the handover.
@@ -22,6 +22,25 @@ To package a complete bound draft with page references without rerunning OCR, us
 
 ```powershell
 python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md"
+```
+
+### Choose documents for a specific question
+
+The ZIP includes **10 Document index.md** when Folio can identify a complete sequence of pages. It lists titles, categories, physical PDF ranges, P1 counts and pages without usable text. It omits page bodies. Titles may still contain confidential information. Only share material with authorised readers.
+
+1. Click **Choose documents** on a completed job or in Session history. For a saved bundle, click **Open AI transcript** and select the complete **AI Transcript.md** or **02 Transcript.md**. This works with existing v0.14 transcripts. The local Python companion uses the saved text alone. It makes no model calls and does not reopen the PDF or rerun OCR.
+2. If you already know what you need, filter by category or search titles, bookmark groups or IDs. Tick individual documents or click **Select shown**. Filtering preserves previous selections. **Clear selection** resets them.
+3. Otherwise, click **Download index** and give an authorised AI that file and your question. The index asks for a final line such as `D003, D012, 22, 83-90`. Paste that line into **Add document IDs or original PDF pages**. Use IDs only with the same index and transcript.
+4. Check the selection and click **Download selected .md**. Folio combines checked documents and typed ranges, includes overlapping pages once in PDF order, and keeps the original labels and readable review notes. The selection includes text only. Use the matching ZIP for the referenced P1 images and verification records.
+
+Classification uses English and Chinese title rules. A bookmark runs to the next distinct start page. Bookmarks starting together can share a range. Without bookmarks, or before the first one, Folio estimates boundaries from headings and limits each group to eight pages. Check neighbouring pages for continuations and unrelated material before sharing. Unclassified pages remain selectable. A missing category does not establish that the bundle lacks that type of document.
+
+The same feature is available from the project directory. Omit all selection options to create an index. Each command creates a new file and preserves existing exports.
+
+```powershell
+python -m backend.documents "02 Transcript.md" "Document index.md"
+python -m backend.documents "02 Transcript.md" "Selected.md" --docs D003,D012 --pages 22,83-90
+python -m backend.documents "02 Transcript.md" "Pleadings and orders.md" --category pleadings,orders
 ```
 
 ### Compact AI transcripts
@@ -79,7 +98,7 @@ Start with **07 Recovery assessment.md** in the extracted ZIP. Folio compares ta
 
 ### Limited correction of the AI transcript
 
-Give an authorised AI just **AI Transcript.md** (identical to **02 Transcript.md**). A short note identifies each changed page. Keep the ZIP locally for follow-up. **09 Corrections.jsonl** appears only when a change is applied. It records the original and replacement, physical page, label, item, quantities, row position, image reference and PDF hash. The line number starts at the first line of the page body. **04** and **07** still compare the original readings. The working draft, checkpoints, searchable PDF, P1 priorities and review log remain unchanged.
+For a full review give an authorised AI **AI Transcript.md** (identical to **02 Transcript.md**). A short note identifies each changed page. Keep the ZIP locally for follow-up. **09 Corrections.jsonl** appears only when a change is applied. It records the original and replacement, physical page, label, item, quantities, row position, image reference and PDF hash. The line number starts at the first line of the page body. **04** and **07** still compare the original readings. The working draft, checkpoints, searchable PDF, P1 priorities and review log remain unchanged.
 
 Only a single differing digit before the decimal point in a positive final amount can change. Folio requires an unambiguous six-cell Markdown row, matching item code, description, unit, quantity and rate, two matching neighbouring rows, an exact product and two existing crop readings that both agree with the new amount. Zero padding on a whole metric length is ignored for description matching. The printed figure could still differ. Check the image before citing it. Names, dates, prose, missing rows, empty fields, signs and fractional digits stay as recorded.
 

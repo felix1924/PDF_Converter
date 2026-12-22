@@ -24,6 +24,7 @@ from . import __version__
 from .assessment import assess_readings, summary
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding, file_sha256
 from .coverage import alternative, export_text
+from .documents import Catalogue
 from .engines import get_gpu_info
 from .exporters import ENGINE_DISPLAY
 from .handover import create_handover
@@ -637,6 +638,28 @@ def make_handler(manager: JobManager, dist_dir: Path):
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+
+            if path == "/api/documents":
+                # In-memory text only. Neither a file path nor a URL is accepted.
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 128 * 1024 * 1024:
+                        self.close_connection = True
+                        raise ValueError("Choose an AI transcript under 128 MB.")
+                    data = json.loads(self.rfile.read(length))
+                    if not isinstance(data, dict) or not isinstance(data.get("transcript"), str):
+                        raise ValueError("A complete Folio AI transcript is required.")
+                    book = Catalogue(data["transcript"])
+                    if data.get("action") == "list":
+                        self._send_json({**book.summary(), "index": book.index()})
+                    elif data.get("action") == "excerpt":
+                        text = book.excerpt(data.get("ids", []), data.get("categories", []), data.get("pages", ""))
+                        self._send_json({"markdown": text})
+                    else:
+                        raise ValueError("Choose list or excerpt.")
+                except (ValueError, TypeError, RecursionError) as exc:
+                    self._send_json({"error": str(exc)}, status=400)
+                return
 
             if path == "/api/assess-reading":
                 # One page in memory only. Never reopen a file from supplied text.

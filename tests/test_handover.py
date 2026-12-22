@@ -9,6 +9,7 @@ from zipfile import ZipFile
 import pymupdf as fitz
 
 from backend.checkpoint import CheckpointStore, compute_pdf_binding
+from backend.documents import Catalogue
 from backend.verify import check_progress, check_source
 from backend.exporters import export_markdown
 from backend.handover import automatic_handover, create_handover
@@ -48,6 +49,9 @@ class HandoverTests(unittest.TestCase):
         with ZipFile(self.zip) as archive:
             body = archive.read("02 Transcript.md").decode()
             index = archive.read("04 Verification index.md").decode()
+            self.assertEqual(archive.read("10 Document index.md").decode(), Catalogue(body).index())
+            self.assertEqual(json.loads(archive.read("05 Source.json"))["document_index"]["count"], 2)
+            self.assertIn("10 Document index.md", archive.read("01 Start here.md").decode())
             self.assertEqual(Path(info["output_transcript"]).read_bytes(), body.encode())
             self.assertIn("Fictional exhibits", body)
             self.assertIn("## PDF 2 · A-9 · P2", body)
@@ -63,6 +67,16 @@ class HandoverTests(unittest.TestCase):
         again = automatic_handover(self.pdf, self.md)
         for key in ["output_handover", "output_transcript"]:
             self.assertNotEqual(info[key], again[key])
+
+    def test_ambiguous_transcript_keeps_full_handover(self):
+        with patch("backend.handover.Catalogue", side_effect=ValueError("Ambiguous marker")):
+            create_handover(self.pdf, self.text, self.zip)
+        with ZipFile(self.zip) as archive:
+            self.assertNotIn("10 Document index.md", archive.namelist())
+            self.assertIn("First entry", archive.read("02 Transcript.md").decode())
+            self.assertIn("未能安全分段", archive.read("01 Start here.md").decode())
+            info = json.loads(archive.read("05 Source.json"))
+            self.assertEqual(info["document_index"]["error"], "Ambiguous marker")
 
     def test_source_and_unverified_log(self):
         create_handover(self.pdf, self.text, self.zip)

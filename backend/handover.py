@@ -18,6 +18,7 @@ from .checkpoint import compute_pdf_binding
 from .compact import compact_transcript
 from .corrections import corrected_body, recovery_stamp
 from .coverage import alternative, assess, export_text
+from .documents import Catalogue
 from .qc import review_warnings
 from .regions import REPORT, row_conflicts
 from .outputs import free_path, new_output
@@ -346,10 +347,24 @@ def _documents(doc, entries, volumes, binding, legacy, archive=None):
             json.dumps(row, ensure_ascii=False) + "\n" for row in corrections)
     # Format only the final AI copy. All comparisons, corrections and logs use
     # the original page bodies and the working draft's line numbers.
-    ai_text, stats = compact_transcript("\n\n".join(transcript))
+    original = "\n\n".join(transcript)
+    ai_text, stats = compact_transcript(original)
     manifest["transcript_format"] = asdict(stats)
+    # The original already has the final corrections and readable page notes.
+    # Build the catalogue once without reopening the PDF or expanding tables.
+    try:
+        catalogue = Catalogue(original)
+        documents["10 Document index.md"] = catalogue.index()
+        manifest["document_index"] = {"count": len(catalogue.docs), "categories": dict(
+            Counter(d.category for d in catalogue.docs))}
+        start = ("只查部分文件時，先交 10 Document index.md，按文件代號或頁碼在 Folio 的 "
+                 "Choose documents 匯出節錄。需要整卷時才交 02 Transcript.md。")
+    except ValueError as exc:
+        # An ambiguous page marker must not cost the user the complete handover.
+        manifest["document_index"] = {"error": str(exc)}
+        start = "未能安全分段，請使用 02 Transcript.md 及 04 Verification index.md。"
     documents.update({
-        "01 Start here.md": "先交 02 Transcript.md 給獲授權的 AI。需要核對時才另取相關圖冊及索引。\n\n" + brief,
+        "01 Start here.md": start + "只供獲授權的 AI 使用。需要核對時才另取相關圖冊及索引。\n\n" + brief,
         "02 Transcript.md": ai_text,
         "04 Verification index.md": "\n\n".join(index),
         "05 Source.json": json.dumps(manifest, ensure_ascii=False, indent=2),
