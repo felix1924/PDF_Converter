@@ -24,6 +24,7 @@ import pymupdf as fitz
 
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding
 from .classifier import inspect_page
+from .coverage import assess, supplement
 from .engines import compare_pdf_text, PaddleFastEngine, PaddleVLEngine, _is_oom_error, build_native_page_result
 from .hardware import query_nvidia_smi
 from .visual import recover_visual
@@ -91,7 +92,7 @@ def worker_loop(
             try:
                 page = doc[pdf_page - 1]
                 insp = inspect_page(page)
-                if mode == "visual":
+                if mode in ("visual", "supplement"):
                     result = store.load_page(pdf_page)
                     if not result or result.error:
                         raise RuntimeError("Visual recheck needs a readable checkpoint.")
@@ -146,7 +147,11 @@ def worker_loop(
 
                 if result.engine == "paddle_fast_routed":
                     compare_pdf_text(result, insp)
-                recover_visual(page, result, fast_engine)
+                if mode != "supplement":
+                    recover_visual(page, result, fast_engine)
+                assess(page, result)
+                if mode in ("visual", "supplement"):
+                    supplement(page, insp, result, fast_engine)
                 store.save_page(result)
                 vram_used = query_nvidia_smi().get("vram_used_mb") if device.startswith("gpu") else None
                 atomic_write_text(

@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -21,8 +22,10 @@ from typing import Any
 
 from . import __version__
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding
+from .coverage import alternative, export_text
 from .engines import get_gpu_info
 from .exporters import ENGINE_DISPLAY
+from .handover import create_handover
 from .visual import visual_markdown
 from .runner import rebuild_exports_from_checkpoints, reprocess_single_page, run_conversion_job
 from .splitter import extract_pdf_pages, inspect_toc, split_pdf_by_bookmarks
@@ -161,6 +164,10 @@ class JobState:
             "created_at": self.created_at,
             "has_pdf": bool(self.summary and self.summary.get("output_pdf") and Path(self.summary["output_pdf"]).exists()),
             "has_md": bool(self.summary and self.summary.get("output_md") and Path(self.summary["output_md"]).exists()),
+            "has_handover": bool(self.summary and self.summary.get("output_handover")
+                                 and Path(self.summary["output_handover"]).is_file()),
+            "has_transcript": bool(self.summary and self.summary.get("output_transcript")
+                                   and Path(self.summary["output_transcript"]).is_file()),
         }
 
 
@@ -303,7 +310,8 @@ class JobManager:
                 "engine": res.engine,
                 "method": ENGINE_DISPLAY.get(res.engine, res.engine),
                 "duration_s": res.duration_s,
-                "markdown": res.markdown,
+                "markdown": export_text(res, res.markdown),
+                "alternative": alternative(res),
                 "visual": visual_markdown(res.settings.get("visual")),
                 "warnings": res.warnings,
             }
@@ -420,7 +428,7 @@ class JobManager:
                     })
                     if len(state.recent_pages) > 12:
                         state.recent_pages = state.recent_pages[-12:]
-                elif phase in ("exporting_md", "exporting_pdf"):
+                elif phase in ("exporting_md", "exporting_pdf", "exporting_handover"):
                     state.status = "exporting"
                 elif phase in ("completed", "cancelled"):
                     state.summary = ev.get("summary")
@@ -462,12 +470,12 @@ def make_handler(manager: JobManager, dist_dir: Path):
 
         def _send_cors_headers(self) -> None:
             origin = self.headers.get("Origin", "")
-            if origin.startswith(("http://127.0.0.1", "http://localhost")):
+            if re.fullmatch(r"http://(?:127\.0\.0\.1|localhost)(?::\d+)?", origin):
                 self.send_header("Access-Control-Allow-Origin", origin)
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                 self.send_header(
                     "Access-Control-Allow-Headers",
-                    "Content-Type, X-Folio-Filename, X-Folio-Mode, X-Folio-Pages, X-Folio-Export-Pdf, X-Folio-Export-Md, X-Folio-Force, X-Folio-Output-Dir",
+                    "Content-Type, X-Folio-Filename, X-Folio-Mode, X-Folio-Pages, X-Folio-Export-Pdf, X-Folio-Export-Md, X-Folio-Force, X-Folio-Output-Dir, X-Folio-Draft-Bytes",
                 )
 
         def _send_json(self, payload: Any, status: int = 200) -> None:
@@ -598,14 +606,14 @@ def make_handler(manager: JobManager, dist_dir: Path):
                 self._send_json(summary)
                 return
 
-            m = re.fullmatch(r"/api/jobs/([A-Za-z0-9_-]+)/download/(md|pdf)", path)
+            m = re.fullmatch(r"/api/jobs/([A-Za-z0-9_-]+)/download/(md|pdf|handover|transcript)", path)
             if m:
                 job = manager.get(m.group(1))
                 kind = m.group(2)
                 if not job or not job.summary:
                     self._send_json({"error": "Output not ready"}, status=404)
                     return
-                key = "output_md" if kind == "md" else "output_pdf"
+                key = "output_" + kind
                 out_str = job.summary.get(key)
                 if not out_str:
                     self._send_json({"error": f"No {kind} output for this job"}, status=404)
@@ -627,6 +635,35 @@ def make_handler(manager: JobManager, dist_dir: Path):
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
+
+            if path == "/api/handover":
+                # A reopened or edited draft need not have an associated local job.
+                # Accept bytes only. Never resolve a source path supplied by Markdown.
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    prefix = int(self.headers.get("X-Folio-Draft-Bytes", "0"))
+                    if not 0 < prefix < length or prefix > 128 * 1024 * 1024:
+                        raise ValueError("Expected a working draft followed by its PDF.")
+                    draft = self.rfile.read(prefix).decode("utf8")
+                    with tempfile.TemporaryDirectory(prefix="folio-handover-") as folder:
+                        src = Path(folder) / "original.pdf"
+                        remaining = length - prefix
+                        with src.open("wb") as stream:
+                            while remaining:
+                                chunk = self.rfile.read(min(remaining, 1024 * 512))
+                                if not chunk:
+                                    raise ValueError("Incomplete original PDF.")
+                                stream.write(chunk)
+                                remaining -= len(chunk)
+                        dest = Path(folder) / "AI Handover.zip"
+                        create_handover(src, draft, dest)
+                        self._send_file(dest, download_name=dest.name)
+                except (ConnectionError, BrokenPipeError):
+                    self.close_connection = True
+                except Exception as exc:
+                    self.close_connection = True
+                    self._send_json({"error": str(exc)}, status=400)
+                return
 
             if path == "/api/settings":
                 length = int(self.headers.get("Content-Length") or 0)

@@ -4,6 +4,13 @@ export function draftBinding(record) {
   return '<!-- folio-draft-v1 ' + record.size + ' ' + ids.join('/') + ' -->';
 }
 
+export function readingBlock(text) {
+  if(!text)return '';
+  return '<!-- folio-reading -->\n**快速補讀候選（未核對，非正文）**\n\n'
+    +text.replace(/\r\n?/g,'\n').split('\n').map(line=>'    '+line).join('\n')
+    +'\n<!-- /folio-reading -->';
+}
+
 export function readWorkingDraft(markdown, record, labels) {
   const text = markdown.replace(/\r\n/g, '\n');
   const binding = text.split('\n').find(line => line.startsWith('<!-- folio-draft-v1 '));
@@ -24,10 +31,13 @@ export function readWorkingDraft(markdown, record, labels) {
     const content = warning ? rest.slice(warning[0].length) : rest;
     const original = /^<a id="pdf-(\d+)"><\/a>[ \t]*(\[查看原頁\]\([^\n]+\))?(?:[ \t]*·[ \t]*Printed page:[ \t]*`?([^`\n]+)`?)?\n\n/.exec(content);
     const hasOriginal = original && Number(original[1]) === index + 1;
+    const transcript = hasOriginal ? content.slice(original[0].length) : content;
+    const reading = /^<!-- folio-reading -->\n[^\n]+\n\n((?:    [^\n]*\n)+)<!-- \/folio-reading -->\n\n/.exec(transcript);
     return {label, method:match[3], checked:match[4]==='Reviewed',
       note:warning?.[1] || '', originalLink:hasOriginal ? original[2] || '' : '',
       printedPage:hasOriginal ? original[3] || '' : '',
-      body:(hasOriginal ? content.slice(original[0].length) : content).replace(/^\u200b$/, '')};
+      alternative:reading ? reading[1].slice(0,-1).replace(/^    /gm,'') : '',
+      body:transcript.slice(reading?.[0].length || 0).replace(/^\u200b$/, '')};
   });
   // Preserve the original title, source, binding and full bookmark table.
   pages.header = text.slice(0, text.search(/^<!-- folio-page -->\n/m));
@@ -52,6 +62,9 @@ export function visualGuide(body, current, total){
 export function reviewIndex(pages) {
   const lines = [];
   for(const [title, filter] of [
+    ['疑似漏段', p=>p.note.includes('疑似漏段')],
+    ['異常長串或疑似虛構文字', p=>/異常長串|疑似虛構文字/.test(p.note)],
+    ['手寫／選項覆核', p=>p.note.includes('手寫／選項覆核')],
     ['疑似劃線刪改', p=>p.note.includes('疑似劃線刪改')],
     ['圖像補讀', p=>p.note.includes('圖像補讀：')],
     ['未能辨認正文', p=>/未能辨認正文|未能辨認文字/.test(p.note+p.body.slice(0,24))],

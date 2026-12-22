@@ -41,7 +41,8 @@ def export_stem(folder: Path, stem: str, results, total: int, partial: bool) -> 
     for i in count(1):
         name = stem if i == 1 else f"{stem} (v{i})"
         if not any((folder / f"{name} - {suffix}").exists() for suffix in
-                   ("Folio.md", "Searchable.pdf", "Case Brief (AI Ground Rules).md")):
+                   ("Folio.md", "Searchable.pdf", "Case Brief (AI Ground Rules).md",
+                    "AI Handover.zip", "AI Transcript.md")):
             return name
 
 

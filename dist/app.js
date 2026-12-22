@@ -108,6 +108,11 @@ $('#languages').onclick=()=>{
 document.querySelectorAll('[data-guide]').forEach(b=>{b.setAttribute('aria-label','Conversion guide');b.onclick=()=>modal('Quick guide (no tech background needed)','<div class="guide"><h3>1. Recommended workflow for large bundles</h3><p>Use <b>High Accuracy AI</b> to turn your bundle into a <b>Searchable PDF</b> (for Ctrl+F in Acrobat) and an AI-ready <b>Markdown (.md)</b> index. When you find the key contentious pages, use <b>Extract .pdf for Gemini</b> or <b>Split by PDF Bookmarks</b> to pull out crisp original pages for deep reading.</p><h3>2. Pausing and resuming anytime</h3><p>Every finished page is saved automatically on your PC. Click <b>Pause &amp; save progress</b> whenever you want to stop. Later—even after closing the browser or restarting your PC—open <b>Session history</b> and click <b>Resume</b>.</p><h3>3. What "Pages to check" means</h3><p>Pages to check are <b>not failures</b>. Folio automatically highlights pages with possible number/percentage quirks, Simplified Chinese characters, drawings/blank scans, or pages auto-recovered after the 120-second limit. Click <b>Pages to check</b> anytime to see the exact breakdown.</p><h3>4. Where your files are saved</h3><p>Use <b>Choose folder…</b> in Conversion settings to save finished Searchable PDF, Markdown, and split PDFs directly into your case folder (temporary progress checkpoints stay hidden inside Folio). Click <b>Open output folder</b> anytime to jump straight there in File Explorer.</p></div>')});
 $('#mode').onchange=()=>{const m=$('#mode').value;$('#modehelp').textContent={auto:'Use embedded text and OCR for scans.',ocr:'Read the rendered image of every page.',native:'Read only the existing PDF text layer.'}[m];$('#languages').disabled=m==='native'};
 $('#visual').onclick=e=>{const b=e.currentTarget;b.setAttribute('aria-checked',b.getAttribute('aria-checked')!=='true')};
+function handoverLinks(job){
+  const base=backendBase+'/api/jobs/'+encodeURIComponent(job.job_id)+'/download/';
+  return (job.has_transcript?'<a class="handover-link" href="'+base+'transcript">AI Transcript .md</a>':'')+
+    (job.has_handover?'<a class="handover-link" href="'+base+'handover">AI Handover ZIP</a>':'');
+}
 function navigate(view){
   if(busy)return;
   $('#converter').hidden=view!=='converter';$('#history').hidden=view!=='history';$('#crumb').textContent=view==='converter'?'Converter':'Session history';
@@ -130,6 +135,7 @@ async function historyView(){
               j.status==='failed'?'FAILED':(incomplete||j.status==='cancelled'?'PAUSED':'COMPLETED');
             return `<div class="record">${icon('files')}<div><b>${esc(j.filename)}</b><small>${badge} · ${j.completed}/${j.total_target||'—'} pages · ${esc(modeNames[j.mode]||j.mode)} · ${j.warnings_count} to check</small></div><div class="row">`+
             (j.status!=='running'&&(j.status!=='completed'||incomplete)?`<button class="primary" data-gpuresume="${esc(j.job_id)}">Resume</button>`:'')+
+            handoverLinks(j)+
             (j.has_pdf?`<a style="text-decoration:none;padding:9px 12px;border-radius:8px;font-size:.84rem;font-weight:600;border:1px solid var(--line);background:#fff;color:#373646" href="${backendBase}/api/jobs/${esc(j.job_id)}/download/pdf">PDF</a>`:'')+
             (j.has_md?`<a style="text-decoration:none;padding:9px 12px;border-radius:8px;font-size:.84rem;font-weight:600;border:1px solid var(--line);background:#fff;color:#373646" href="${backendBase}/api/jobs/${esc(j.job_id)}/download/md">MD</a>`:'')+
             `<button data-gpuinspect="${esc(j.job_id)}">Open tools</button></div></div>`;
@@ -214,14 +220,15 @@ function renderGpuJob(job){
     processing:`Overall progress: ${job.completed} of ${job.total_target} pages done (${pct}%)`,
     page_done:`Overall progress: ${job.completed} of ${job.total_target} pages done (${pct}%)`,
     exporting_md:'Writing AI-ready Markdown (.md)…',exporting_pdf:'Building Searchable PDF (.pdf)…',
-    completed:'All pages complete. Your Searchable PDF and Markdown are ready.',
+    exporting_handover:'Preparing the AI transcript and source images on this PC…',
+    completed:'All pages complete. Your exports are ready.',
     cancelled:`Paused at ${job.completed} of ${job.total_target} pages. All finished pages are safely saved.`,
     failed:job.failed_pages?.length?'Incomplete. Retry failed pages: '+esc(job.failed_pages.join(', ')):'Stopped with error: '+esc(job.error||'Unknown error')
   }[job.phase]||esc(job.phase);
 
   // Per-page live step card while converting
   let pageCard='';
-  if(running&&job.current_page){
+  if(running&&job.current_page&&job.status!=='exporting'){
     const elapsedPage=job.page_started_at?Math.max(0,Math.round(Date.now()/1000-job.page_started_at)):0;
     const limit=Math.round(job.page_timeout_s||120);
     const pagePct=Math.min(100,Math.round(100*elapsedPage/Math.max(1,limit)));
@@ -244,7 +251,10 @@ function renderGpuJob(job){
     `<progress max="100" value="${pct}"></progress>`+
     `<div class="gpustats"><span title="Conversion quality mode">Quality: <b>${esc(modeNames[job.mode]||job.mode)}</b></span><span>Pages: <b>${job.completed}/${job.total_target||'—'}</b></span><span title="Real wall-clock average including slow pages and auto-recoveries">Real pace: <b>${job.avg_page_s?job.avg_page_s.toFixed(1)+'s/page':'Calculating…'}</b></span><span title="Estimated remaining time based on real pace">Est. left: <b>${running?fmtTime(job.eta_s):(incomplete?'Paused':'Done')}</b></span></div>`+
     pageCard+feedHtml+
+    (job.has_handover&&job.summary?.handover_counts?`<p class="handover-note">Start with AI Transcript .md. The ZIP includes ${job.summary.handover_volumes} source PDF part(s) and a page index. No upload made.<br>Check image / check details / general: <b>${job.summary.handover_counts.join(' / ')}</b> pages.</p>`:'')+
+    (job.summary?.handover_error?'<p class="warning">AI handover: '+esc(job.summary.handover_error)+'</p>':'')+
     `<div class="row">`+
+    handoverLinks(job)+
     (running?'<button id="gpucancel">Pause &amp; save progress</button>':'')+
     (!running&&(job.status!=='completed'||incomplete)?'<button class="primary" id="gpuresume">Resume</button>':'')+
     (job.has_pdf?`<a class="primary" style="text-decoration:none;padding:10px 15px;border-radius:8px;font-size:.9rem;font-weight:600;display:inline-flex;align-items:center;gap:8px" href="${backendBase}/api/jobs/${job.job_id}/download/pdf">Download Searchable .pdf</a>`:'')+
@@ -273,9 +283,12 @@ function renderGpuJob(job){
       const d=await r.json();
       if(!r.ok)throw Error(d.error||'Could not load pages to check');
       const groups=[
+        ['gaps','Possible missing paragraphs or rows'],
+        ['anomalies','Unusual repetitions or text on nearly blank pages'],
+        ['forms','Handwriting, interview answers and form choices'],
         ['revisions','Possible crossed-out values'],
         ['visual','Drawings, photographs and low-contrast pages'],
-        ['amounts','Amounts or percentages to verify (highest priority)'],
+        ['amounts','Amounts or percentages to verify'],
         ['legal_fields','Dates, deadlines, negations or party names to verify'],
         ['screenshots','WhatsApp messages to check against the screenshot'],
         ['invoice_recovery','Handwritten invoices / receipts (auto-recovered — verify amounts against original)'],
@@ -293,7 +306,7 @@ function renderGpuJob(job){
       }).filter(Boolean).join('');
       $('#dialog').classList.add('wide');
       modal(`Pages to check (${d.total_flagged} total)`,
-        `<p>These pages are <b>not failures</b>—Folio highlights them so you can focus your review on the few pages that matter most.</p>`+(blocks||'<p>No pages flagged so far.</p>'));
+        `<p>Check possible omissions first. A page can appear in several groups. The total counts each page once.</p>`+(blocks||'<p>No pages flagged so far.</p>'));
       $('#dialog').addEventListener('close',()=>$('#dialog').classList.remove('wide'),{once:true});
     }catch(e){report(e.message)}
   };
@@ -461,6 +474,13 @@ function review(){
   $('#review').hidden=false;$('#review').innerHTML='<div class="cardhead"><span class="iconbox">'+icon('bookopen')+'</span><div><h2>Review & export</h2><p>Check the transcript against the original. Add descriptions for visual evidence.</p></div></div><div class="reviewtools"><select id="page" aria-label="PDF page">'+record.pages.map((_,i)=>'<option value="'+i+'">PDF page '+(i+1)+' of '+record.pages.length+'</option>').join('')+'</select><p id="method"></p></div><p id="warning" class="warning" hidden></p><div class="reproctools" id="compare"></div><div class="panes"><div><h3 id="sourceTitle">Original page</h3><div class="paperpreview" id="original"></div></div><div id="peerPane" hidden><h3 id="peerTitle"></h3><div class="paperpreview" id="peer"></div></div><div id="transcript"><label for="body">Markdown transcript</label><textarea dir="auto" spellcheck="false" id="body"></textarea></div></div><div class="row footeractions"><button id="checked"></button><button class="primary" id="md">Download .md</button><button id="zip">Download ZIP</button></div><p id="exportstatus" role="status"></p>';
   $('#page').onchange=e=>{index=Number(e.target.value);showPage()};$('#body').oninput=e=>{record.pages[index].body=e.target.value;record.pages[index].edited=true;record.pages[index].checked=false;checkBtn()};
   if(record.boundDraft){
+    if(backendBase&&record.file){
+      const pack=document.createElement('button');
+      pack.id='aihandover';pack.textContent='AI handover from this draft';
+      pack.onclick=exportHandover;
+      $('#zip').textContent='Draft ZIP';
+      $('#zip').after(pack);
+    }
     for(const option of $('#page').options){
       const page=record.pages[Number(option.value)];
       option.textContent='PDF '+(Number(option.value)+1)+' · Bundle '+page.label;
@@ -468,6 +488,9 @@ function review(){
     const queue=document.createElement('select');
     queue.setAttribute('aria-label','Review priority');
     const categories=[
+      ['Possible missing paragraphs / rows', /疑似漏段/],
+      ['Repetition / near-blank pages', /異常長串|疑似虛構文字/],
+      ['Handwriting / answers / choices', /手寫／選項覆核/],
       ['Possible strikeouts',/疑似劃線刪改/],
       ['Visual review',/圖像補讀/],
       ['1 · Missing text / failed', /未能辨認正文|未能辨認文字|處理失敗/],
@@ -508,6 +531,7 @@ function review(){
         const res=await r.json();if(!r.ok)throw Error(res.error||'Reprocess failed');
         if(res.pdf_page!==number||target.body!==previous||owner!==record)throw Error('Review changed. Kept your current text.');
         target.body=[res.markdown||'[No transcribed text]',res.visual].filter(Boolean).join('\n\n');
+        target.alternative=res.alternative||'';
         target.method=res.method||preset;
         target.note=(res.warnings||[]).join(' ');
         target.printedPage=res.printed_page||target.printedPage;
@@ -536,6 +560,16 @@ async function showPage(){
   const version=++previewVersion,owner=record,number=index+1,p=owner.pages[index];
   $('#page').value=index;$('#method').textContent=p.method;$('#warning').textContent=p.note;
   $('#warning').hidden=!p.note;$('#body').value=p.body;checkBtn();
+  let reading=$('#fastReading');
+  if(!reading){
+    reading=document.createElement('details');
+    reading.id='fastReading';
+    reading.innerHTML='<summary>Compare Fast OCR · unverified, separate from transcript</summary><pre></pre>';
+    $('#transcript').prepend(reading);
+  }
+  reading.open=false;
+  reading.hidden=!p.alternative;
+  reading.querySelector('pre').textContent=p.alternative||'';
   const guide=n=>visualGuide(owner.pages[n-1].body,n,owner.pages.length);
   const bar=$('#compare'),peerPane=$('#peerPane');
   const active=()=>version===previewVersion&&owner===record;
@@ -588,6 +622,20 @@ async function showPage(){
 }
 function stem(){return record.name.replace(/\.pdf$/i,'').replace(/[\\/]/g,'_')||'bundle'}
 function download(blob,name){const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+async function exportHandover(){
+  if(busy||!record?.boundDraft||!record.file||!backendBase)return;
+  const draft=new TextEncoder().encode(markdown(record,false));
+  const filename=stem()+' - AI Handover.zip';
+  lock(true);report('');$('#exportstatus').textContent='Preparing review images and transcript on this PC…';
+  try{
+    const r=await fetch(backendBase+'/api/handover',{method:'POST',
+      headers:{'Content-Type':'application/octet-stream','X-Folio-Draft-Bytes':String(draft.byteLength)},
+      body:new Blob([draft,record.file])});
+    if(!r.ok)throw Error((await r.json()).error||'Cannot package this draft.');
+    download(await r.blob(),filename);
+    $('#exportstatus').textContent='Open the ZIP and start with 02 Transcript.md. It includes your current edits. No upload made.';
+  }catch(e){report(e.message);$('#exportstatus').textContent=''}finally{lock(false)}
+}
 async function exportZip(){
   if(busy)return;report('');lock(true);const images=$('#visual').getAttribute('aria-checked')==='true';
   try{

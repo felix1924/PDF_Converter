@@ -6,6 +6,19 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.8.0] — 2026-12-15 — Automatic local AI handover
+
+- Full Python Markdown conversions and full Markdown rebuilds now create a standalone AI transcript and a ZIP containing the same text, reading instructions, a verification index and labelled review image parts for P1 pages. No external AI call is made.
+- Page checks distinguish image review, field checks and general review. Alternative readings and suspect near-blank output are isolated from the main transcript. Image parts contain scaled visible pages, with up to 40 pages per part and a target of 16 MiB of image data.
+- Use **AI handover from this draft** to include edits or `--handover-from` to package an earlier complete working draft. A failed automatic handover leaves the working export intact.
+
+## [0.7.0] — 2026-12-15 — Missing text and review priorities
+
+- Check sparse scans against visible ink, including pages where only a heading survived.
+- Keep a separate Fast OCR reading for suspected omissions and extreme runs. Preserve the primary result if a supplemental read times out.
+- Flag short readings on near-blank scans and isolate extreme VLM runs from newly exported OCR text. Preserve raw checkpoints.
+- Add review groups for possible omissions, unusual output and interview or form checks. Keep alternative readings separate across edits and reopens.
+
 ## [0.6.0] — 2026-12-14 — Visual review
 
 - Route sparse image pages through local orientation, region and low-contrast checks.

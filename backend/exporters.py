@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
 import pymupdf as fitz
 
 from .outputs import free_path, label_subset, new_output, publish_text
+from .coverage import alternative, export_text
 from .qc import missing_body, review_warnings
 from .visual import visual_markdown
 from .schema import PageResult, TextLine
@@ -130,6 +132,9 @@ def export_searchable_pdf(
                         sy = page.rect.height / max(1, res.render_height)
                         shape = page.new_shape()
                         for line in res.lines:
+                            text = export_text(res, line.text)
+                            if text != line.text:
+                                line = replace(line, text=text.replace("〔異常長串，請查原頁〕", " "))
                             _insert_invisible_line(page, shape, line, sx, sy)
                         shape.commit()
 
@@ -179,7 +184,13 @@ def export_markdown(
             page_ref += f" · Printed page: `{r.printed_page}`"
         parts.append(page_ref)
 
-        body = (r.markdown or "").strip()
+        candidate = alternative(r)
+        if candidate:
+            # Indent every line as literal text, including anything resembling a draft marker.
+            parts.append("<!-- folio-reading -->\n**快速補讀候選（未核對，非正文）**\n\n"
+                         + "\n".join("    " + line for line in candidate.splitlines())
+                         + "\n<!-- /folio-reading -->")
+        body = export_text(r, r.markdown or "").strip()
         if not body:
             body = "〔未能辨認文字，請查原頁。〕"
         parts.append(body)
@@ -225,6 +236,10 @@ def export_markdown(
 
     index_lines = []
     for title, group in (
+        ("疑似漏段", [r.pdf_page for r in results_sorted if any("疑似漏段" in w for w in r.warnings)]),
+        ("異常長串或疑似虛構文字", [r.pdf_page for r in results_sorted
+                            if any("異常長串" in w or "疑似虛構文字" in w for w in r.warnings)]),
+        ("手寫／選項覆核", [r.pdf_page for r in results_sorted if any("手寫／選項覆核" in w for w in r.warnings)]),
         ("疑似劃線刪改", [r.pdf_page for r in results_sorted if r.settings.get("visual",{}).get("edits")]),
         ("圖像補讀", [r.pdf_page for r in results_sorted if r.settings.get("visual")]),
         ("未能辨認正文", [r.pdf_page for r in results_sorted if missing_body(r)]),
@@ -282,7 +297,7 @@ def export_case_brief_template(
 
 1. **Map & working transcript, NOT infallible primary evidence:** Treat `{md_ref}` as a full-bundle index and working transcript. Never treat OCR text as authoritative for final monetary figures, dates, percentages, handwritten invoices/receipts, dense A3 engineering tables, or visual evidence (photos/drawings).
 2. **Dual page citations required:** Every factual point must cite BOTH physical PDF page and printed bundle page, e.g. `[PDF P.22 / Bundle P.15]`. Never substitute one for the other.
-3. **Respect all `> ` review warnings:** Whenever a page carries a `> ` warning (suspicious numbers/percentages, auto-recovered handwritten invoices, 120s Fast-mode fallback, complex tables, or sparse/image pages), explicitly flag it as `[VERIFY AGAINST ORIGINAL PDF]` before relying on its figures or exact wording.
+3. **Respect all `> ` review warnings.** Verify flagged pages against the PDF before relying on figures or exact wording. Treat sections labelled 快速補讀候選 as unverified alternative readings. Never combine their contents with the transcript or quote them as evidence.
 4. **No guessing or silent fixing:** Never infer missing text, silently reconcile conflicting amounts/dates, or assume OCR typos. Quote conflicts explicitly with page citations.
 5. **Distinguish evidentiary weight:** Clearly separate (a) pleaded allegations, (b) witness assertions, and (c) contemporaneous documentary evidence.
 6. **Request original PDF pages on demand:** Whenever you need to visually inspect original pages (key pleadings/orders, disputed clauses, financial calculations, handwritten invoices/receipts, dense tables, photos, or drawings) to verify accuracy, end your response with a single copy-pasteable line of **physical PDF page numbers** formatted for Folio's **Extract .pdf for Gemini** tool:

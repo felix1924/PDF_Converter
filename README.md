@@ -7,7 +7,30 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Reviewing a draft in 0.6.0
+## Automatic AI handover in 0.8.0
+
+Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
+
+* **AI Transcript.md** is the first file to give an authorised AI. It contains the reading instructions, available bookmarks, physical PDF page numbers, PDF labels, review priorities and references to the image parts. It is a derivative for reading. Keep the original PDF and Folio.md for review and editing.
+* **AI Handover.zip** contains the same transcript as **02 Transcript.md**, **01 Start here.md**, **04 Verification index.md** and **03 Source pages** PDF parts when needed. The index covers all pages and separates unverified readings from primary text. If the AI asks for a particular part, supply just that PDF. Each image has a footer with the physical page number, PDF label, part and position. These scaled JPEGs are for reference. Inspect the original PDF for fine detail or an exact copy.
+
+P1 requires an image check before reliance. Examples include missing text, possible handwriting, alternative readings and certain number conflicts. P2 flags details to verify such as dates, amounts or table alignment. P3 is general review. These priorities do not measure transcription accuracy. Any tier may contain errors. The files include confidential text and images without anonymisation. Folio never sends them to a model.
+
+For an existing complete draft, choose the original PDF, **Open working draft**, then **AI handover from this draft**. The downloaded ZIP uses the current edits. Save the editable Markdown separately. The local service checks the PDF size and identifiers, page order, labels and references. These checks do not authenticate the content of a draft. A checkpoint rebuild uses saved OCR, excluding unsaved edits.
+
+To package a complete bound draft with page references without rerunning OCR, use the local Python environment.
+
+```powershell
+python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.md"
+```
+
+## Reviewing a draft
+
+In Review, start with **Possible missing paragraphs / rows**. On scanned pages with unusually little text for the amount of dark ink, or extreme output runs, Folio requests a separate local line reading. Expand **Compare Fast OCR** next to the transcript. Check each line against the original, then edit the transcript yourself. The candidate stays separate when you download and reopen a working draft. It is never added to the searchable PDF.
+
+**Repetition / near-blank pages** flags possible invented text. Extreme digit strings, repeated empty fields and long consecutive parenthesized numbers are isolated from new VLM text exports. The raw OCR stays in the checkpoint. Short readings on nearly blank pages remain visible with a warning. **Handwriting / answers / choices** uses text cues such as numbered answers and YES / NO options. It can miss handwriting and can flag empty printed forms. Always inspect handwritten changes, marks and negations even on pages with no alerts.
+
+Resume a compatible local job to check existing results and request missing alternatives. Rebuilding exports alone runs no new OCR. These checks are heuristics. Large headings and sparse forms can trigger unnecessary review, and a page with plenty of text can still have omissions.
 
 For scans with missing or sparse text, the local worker tries rotated crops and a low-contrast pass when appropriate. **Visual review** lists affected pages. **Possible strikeouts** flags suspected marks across decimal readings. Search candidates appear separately in Markdown and do not replace the original PDF text. Missing-body alerts remain until reviewed.
 

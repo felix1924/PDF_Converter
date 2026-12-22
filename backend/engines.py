@@ -21,6 +21,7 @@ import numpy as np
 import pymupdf as fitz
 
 from .classifier import PageInspection, extract_native_blocks
+from .coverage import assess, supplement
 from .hardware import detect_hardware_profile
 from .qc import (
     check_vlm_completeness,
@@ -795,6 +796,8 @@ class PaddleVLEngine:
                      (not needs_reference(insp.native_text) and needs_reference(result.markdown)))):
                 try:
                     ref = fast.process_page(page, insp, result.document_id)
+                    assess(page, result)
+                    supplement(page, insp, result, fast, reference=ref)
                     result.warnings.extend(cross_check_numbers(result.markdown, ref.plain_text))
                     result.settings["field_reference"] = "fast"
                 except Exception:

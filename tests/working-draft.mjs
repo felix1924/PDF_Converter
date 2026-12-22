@@ -28,6 +28,14 @@ assert.throws(()=>readWorkingDraft(output,{...record,size:111},labels));
 assert.throws(()=>readWorkingDraft(output,record,['A-2','A-1']));
 console.log('Working draft roundtrip and binding checks passed.');
 
+record.pages[1].alternative='Unverified\n\n<!-- folio-page -->\n<!-- /folio-reading -->\n否定詞';
+record.pages[1].note='疑似漏段 手寫／選項覆核 異常長串';
+const compared=markdown(record,false);
+assert.deepEqual(readWorkingDraft(compared,record,labels),record.pages);
+assert.match(compared,/疑似漏段（1 頁）/);
+assert.match(compared,/異常長串或疑似虛構文字（1 頁）/);
+assert.match(compared,/手寫／選項覆核（1 頁）/);
+
 const guide='建議順時針旋轉 270° 查看。\n\n相似頁候選（須分別核對）　[PDF 3](#pdf-3)、[PDF 4](#pdf-4)、[PDF 2](#pdf-3)、[PDF 1](#pdf-1)';
 assert.deepEqual(visualGuide(guide,1,3),{angle:270,peers:[3]});
 assert.deepEqual(visualGuide('[PDF 3](https://example.com)',1,3),{angle:0,peers:[]});

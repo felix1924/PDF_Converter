@@ -13,9 +13,11 @@ import pymupdf as fitz
 
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding
 from .classifier import inspect_page
+from .coverage import INTERRUPTED, assess, needs_reading, supplement
 from .engines import compare_pdf_text, PaddleFastEngine, PaddleVLEngine, _is_oom_error, build_native_page_result, get_gpu_info
 from .exporters import export_case_brief_template, export_markdown, export_searchable_pdf, split_markdown_by_bookmarks
 from .hardware import detect_hardware_profile, query_nvidia_smi
+from .handover import automatic_handover, create_handover
 from .qc import evaluate_page_qc
 from .outputs import export_stem, page_range
 from .schema import PageResult
@@ -78,11 +80,15 @@ def _should_escalate_to_vlm(res: PageResult) -> bool:
 def _check_cached_fields(source_pdf: Path, results: list[PageResult]) -> None:
     """Apply new field checks on export without running OCR again or changing old checkpoints."""
     pending = [r for r in results if not r.error and r.engine != "native_pymupdf"
-               and not r.settings.get("field_reference") and not r.settings.get("screenshot_checked")]
+               and ("coverage" not in r.settings or
+                    not r.settings.get("field_reference") and not r.settings.get("screenshot_checked"))]
     if pending:
         with fitz.open(source_pdf) as doc:
             for result in pending:
-                compare_pdf_text(result, inspect_page(doc[result.pdf_page - 1]))
+                page = doc[result.pdf_page - 1]
+                assess(page, result)
+                if not result.settings.get("field_reference") and not result.settings.get("screenshot_checked"):
+                    compare_pdf_text(result, inspect_page(page))
 
 
 def run_conversion_job(
@@ -140,8 +146,17 @@ def run_conversion_job(
 
     already_done = set() if force else (store.completed_pages(mode) & set(target_pages))
     # Upgrade compatible older pages in the isolated worker without repeating the VLM pass.
-    visual_only = {p for p in already_done if (r := store.load_page(p)) and needs_visual(r)}
-    already_done -= visual_only
+    review_only = set()
+    with fitz.open(source_pdf) as cached_doc:
+        for p in sorted(already_done):
+            if cancel_event and cancel_event.is_set():
+                break
+            cached = store.load_page(p)
+            if cached:
+                assess(cached_doc[p - 1], cached)
+                if needs_visual(cached) or needs_reading(cached):
+                    review_only.add(p)
+    already_done -= review_only
     pending = [p for p in target_pages if p not in already_done]
 
     emit({
@@ -232,12 +247,12 @@ def run_conversion_job(
                             "completed": len(already_done) + processed_now,
                             "total_target": len(target_pages),
                         })
-                        w_status = primary_worker.run_page(pdf_page, mode="visual" if pdf_page in visual_only else mode,
+                        w_status = primary_worker.run_page(pdf_page, mode="visual" if pdf_page in review_only else mode,
                                                            cancel_event=cancel_event)
-                        if pdf_page in visual_only and not w_status.get("ok") and not w_status.get("cancelled"):
+                        if pdf_page in review_only and not w_status.get("ok") and not w_status.get("cancelled"):
                             previous = store.load_page(pdf_page)
                             if previous:
-                                previous.warnings.append("圖像補讀中斷，保留原有辨認結果，請查原頁。")
+                                previous.warnings.append(INTERRUPTED)
                                 store.save_page(previous)
                                 w_status = {"ok": True}
                         model_load_s += float(w_status.get("load_time_s") or 0.0)
@@ -252,6 +267,23 @@ def run_conversion_job(
                             if loaded is None:
                                 raise RuntimeError("Worker reported ok but checkpoint file was missing.")
                             result = loaded
+                            # A slow primary read may have nearly exhausted its watchdog.
+                            # Commit it first and give the independent reading a separate deadline.
+                            if pdf_page not in review_only and needs_reading(result):
+                                try:
+                                    extra = primary_worker.run_page(pdf_page, mode="supplement",
+                                                                    cancel_event=cancel_event)
+                                    if extra.get("cancelled"):
+                                        cancelled = True
+                                        break
+                                    updated = store.load_page(pdf_page) if extra.get("ok") else None
+                                except Exception:
+                                    updated = None
+                                if updated:
+                                    result = updated
+                                else:
+                                    result.warnings.append(INTERRUPTED)
+                                    store.save_page(result)
                         elif mode in ("vlm", "hybrid") and (w_status.get("timed_out") or w_status.get("crashed")):
                             # Automatic single-page recovery via lightweight Fast GPU engine (~0.7 GB VRAM, ~1-5s)
                             reason = w_status.get("error") or "VLM worker stalled"
@@ -417,6 +449,11 @@ def run_conversion_job(
             progress_cb=lambda cur, tot: emit({"phase": "exporting_pdf", "completed": cur, "total_target": tot}),
         )
 
+    handover = {}
+    if out_md_path and not cancelled and len(results) == total_doc_pages:
+        emit({"phase": "exporting_handover"})
+        handover = automatic_handover(source_pdf, out_md_path)
+
     total_elapsed = round(time.perf_counter() - proc_started, 2)
     engine_counts: dict[str, int] = {}
     flagged_count = 0
@@ -451,6 +488,7 @@ def run_conversion_job(
         "output_pdf": str(out_pdf_path) if out_pdf_path else None,
         "output_md": str(out_md_path) if out_md_path else None,
         "output_brief": str(out_brief_path) if out_brief_path else None,
+        **handover,
         "output_dir": str(output_dir),
         "checkpoint_dir": str(job_dir),
     }
@@ -490,6 +528,9 @@ def reprocess_single_page(
             result = vl.process_page_preset(page, insp, binding["document_id"], preset=preset, fast_verifier=fast)
 
         recover_visual(page, result, engine if preset == "fast" else fast)
+        assess(page, result)
+        if preset != "fast":
+            supplement(page, insp, result, fast)
     if result.engine == "paddle_fast_routed":
         compare_pdf_text(result, insp)
     store.save_page(result)
@@ -544,6 +585,9 @@ def rebuild_exports_from_checkpoints(
         else None
     )
     out_pdf = export_searchable_pdf(source_pdf, results, output_dir / f"{stem} - Searchable.pdf") if export_pdf else None
+    handover = {}
+    if out_md and not partial and len(results) == binding["page_count"]:
+        handover = automatic_handover(source_pdf, out_md)
     info = {
         "completed_pages": len(results),
         "flagged_pages": sum(bool(r.warnings) for r in results),
@@ -551,6 +595,7 @@ def rebuild_exports_from_checkpoints(
         "output_md": str(out_md) if out_md else None,
         "output_brief": str(out_brief) if out_brief else None,
         "output_pdf": str(out_pdf) if out_pdf else None,
+        **handover,
     }
     summary.update({key: value for key, value in info.items() if value is not None})
     summary.update(output_dir=str(output_dir), exported_pages=[r.pdf_page for r in results],
@@ -569,12 +614,22 @@ def main() -> None:
     parser.add_argument("--force", action="store_true", help="Reprocess selected pages even if cached")
     parser.add_argument("--no-pdf", action="store_true", help="Skip Searchable PDF generation")
     parser.add_argument("--no-md", action="store_true", help="Skip Markdown generation")
+    parser.add_argument("--handover-from", type=Path, metavar="DRAFT", help="Package a full bound draft and original PDF without OCR")
     parser.add_argument("--vlm-dpi", type=int, default=None, help="Render DPI for VLM mode (default: auto by GPU VRAM)")
     parser.add_argument("--fast-dpi", type=int, default=None, help="Render DPI for Fast mode (default: auto by GPU VRAM)")
     parser.add_argument("--device", default=None, help="Inference device override (default: auto-detect gpu:0 or cpu)")
     parser.add_argument("--split-bookmarks", action="store_true", help="Losslessly split PDF into per-bookmark PDFs (no OCR)")
     parser.add_argument("--extract-only", action="store_true", help="Losslessly extract --pages into a compact PDF for Gemini (no OCR)")
     args = parser.parse_args()
+
+    if args.handover_from:
+        if args.pages or args.split_bookmarks or args.extract_only:
+            parser.error("--handover-from requires the entire original PDF")
+        info = create_handover(args.pdf, args.handover_from.read_text(encoding="utf8"),
+                               args.output_dir / f"{args.pdf.stem} - AI Handover.zip")
+        print(f"AI handover: {info['output_handover']} | P1/P2/P3: {info['handover_counts']}")
+        print(info["handover_error"] or f"AI transcript: {info['output_transcript']}")
+        return
 
     if args.split_bookmarks:
         info = split_pdf_by_bookmarks(args.pdf, args.output_dir)
@@ -608,6 +663,12 @@ def main() -> None:
             )
         elif phase == "completed":
             s = ev["summary"]
+            if s.get("output_handover"):
+                print("AI handover:", s["output_handover"], flush=True)
+            if s.get("output_transcript"):
+                print("AI transcript:", s["output_transcript"], flush=True)
+            if s.get("handover_error"):
+                print("AI handover warning:", s["handover_error"], flush=True)
             if s["failed_pages"]:
                 print(f"INCOMPLETE. Failed pages: {s['failed_pages']}")
             print(

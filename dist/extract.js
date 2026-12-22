@@ -1,5 +1,5 @@
 import * as pdfjs from './vendor/pdf/pdf.min.mjs';
-import {draftBinding,reviewIndex} from './working-draft.js';
+import {draftBinding,readingBlock,reviewIndex} from './working-draft.js';
 pdfjs.GlobalWorkerOptions.workerSrc=new URL('./vendor/pdf/pdf.worker.min.mjs',import.meta.url).href;
 const base=new URL('.',import.meta.url).href;
 export function openPDF(data){
@@ -100,7 +100,7 @@ export function markdown(record,withImages){
   const sections=record.pages.map((p,i)=>{
     const heading='## PDF page '+(i+1)+(p.label&&p.label!==String(i+1)?' · '+p.label:'');
     const original=record.boundDraft?'<a id="pdf-'+(i+1)+'"></a> '+(p.originalLink||'')+(p.printedPage?' · Printed page: `'+p.printedPage+'`':''):'';
-    const section=[heading,'Extraction: '+p.method+' · '+(p.checked?'Reviewed':'Unreviewed'),p.note&&(!p.checked||record.boundDraft)?'> '+p.note:'',original,p.body||(record.boundDraft?'\u200b':'[No transcribed text]'),withImages?'![Source image, PDF page '+(i+1)+']('+imageName(i+1)+')':''].filter(Boolean).join('\n\n');
+    const section=[heading,'Extraction: '+p.method+' · '+(p.checked?'Reviewed':'Unreviewed'),p.note&&(!p.checked||record.boundDraft)?'> '+p.note:'',original,readingBlock(p.alternative),p.body||(record.boundDraft?'\u200b':'[No transcribed text]'),withImages?'![Source image, PDF page '+(i+1)+']('+imageName(i+1)+')':''].filter(Boolean).join('\n\n');
     return record.boundDraft?'<!-- folio-page -->\n'+section:section;
   });
   const binding=record.boundDraft?draftBinding(record)+'\n\n':'';

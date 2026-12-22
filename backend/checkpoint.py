@@ -190,6 +190,9 @@ class CheckpointStore:
     def summarize_flagged(self) -> dict[str, Any]:
         """Scan completed page checkpoints and group flagged pages into plain-language categories."""
         categories: dict[str, list[dict[str, Any]]] = {
+            "gaps": [],
+            "anomalies": [],
+            "forms": [],
             "amounts": [],
             "legal_fields": [],
             "revisions": [],
@@ -227,6 +230,17 @@ class CheckpointStore:
                 }
                 all_items.append(item)
                 joined = " ".join(warns)
+                # Priority filters can overlap the existing field/fallback categories.
+                priority = False
+                if "疑似漏段" in joined:
+                    categories["gaps"].append(item)
+                    priority = True
+                if "異常長串" in joined or "疑似虛構文字" in joined:
+                    categories["anomalies"].append(item)
+                    priority = True
+                if "手寫／選項覆核" in joined:
+                    categories["forms"].append(item)
+                    priority = True
                 if "疑似劃線刪改" in joined:
                     categories["revisions"].append(item)
                 elif "圖像補讀" in joined:
@@ -247,7 +261,7 @@ class CheckpointStore:
                     categories["blank_or_image"].append(item)
                 elif "簡體字元" in joined:
                     categories["simplified_chinese"].append(item)
-                else:
+                elif not priority:
                     categories["other"].append(item)
         return {
             "total_flagged": len(all_items),
