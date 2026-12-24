@@ -9,11 +9,11 @@
 <div class="grid"><div class="maincol"><section class="card source"><div class="cardhead"><span class="iconbox"><i data-icon="files"></i></span><div><h2>Source document</h2><p>Import a PDF to start your conversion.</p></div></div>
 <input type="file" id="file" accept=".pdf,application/pdf" hidden>
 <input type="file" id="draftfile" accept=".md,text/markdown" hidden>
-<input type="file" id="transcriptfile" accept=".md,text/markdown" hidden>
+<input type="file" id="transcriptfile" accept=".md,.zip,text/markdown,application/zip" hidden>
 <div class="drop" id="drop"><div class="file-art" aria-hidden="true"><b class="backdoc"></b><b class="paper"></b><b class="frontdoc"><span>PDF</span><em></em><em></em></b><strong>↑</strong></div><h3>Drop your PDF here</h3><p>or browse a file from your device</p><button class="primary" id="browse"><i data-icon="upload"></i>Choose PDF</button></div>
 <div id="selection" hidden></div>
 <div class="supported"><span><i data-icon="type"></i>Text</span><span><i data-icon="scan"></i>Scans</span><span><i data-icon="chart"></i>Charts</span><span><i data-icon="image"></i>Photos</span></div></section>
-<section class="sample" id="picktranscript" hidden><div class="sampleicon"><i data-icon="files"></i></div><div><h3>Choose documents</h3><p>Make a smaller handover from a saved AI transcript.</p></div><button id="opentranscript">Open AI transcript</button></section>
+<section class="sample" id="picktranscript" hidden><div class="sampleicon"><i data-icon="files"></i></div><div><h3>Choose documents</h3><p>Search a saved handover, select pages or get P1 images.</p></div><button id="opentranscript">Open AI transcript or ZIP</button></section>
 <section class="sample"><div class="sampleicon"><i data-icon="bookopen"></i></div><div><h3>Try a sample bundle</h3><p>Explore a mixed-language case file.</p></div><button id="sample">Load sample</button></section>
 </div><section class="card settings"><div class="settingshead"><i data-icon="sliders"></i><h2>Conversion settings</h2></div>
 <div class="setting"><label for="engine">Processing quality</label><div class="selectbox"><select id="engine"><option value="browser">Basic Offline Mode (No GPU Required)</option></select></div><small id="enginehelp">Runs in your browser. Double-click start_folio_gpu.bat for High Accuracy AI.</small></div>
@@ -32,12 +32,40 @@
 <dialog id="documents" aria-labelledby="doctitle">
   <div class="dialoghead"><h2 id="doctitle">Choose documents</h2><button class="iconbtn" id="docclose" aria-label="Close document picker"><i data-icon="x"></i></button></div>
   <div class="docbar"><strong id="docsource"></strong><button id="docindex">Download index</button></div>
-  <p id="docscope">Check inferred page ranges before sharing. The selection contains text only. P1 pages still require images from the original ZIP.</p>
-  <div class="docbar"><input id="docquery" type="search" aria-label="Filter documents" placeholder="Filter titles, groups or IDs"><select id="doctype" aria-label="Category"></select></div>
-  <div class="docbar docbulk"><button id="docall">Select shown</button><button id="docclear">Clear selection</button><span id="docmatches"></span></div>
-  <div id="doclist" role="group" aria-label="Document list"></div>
-  <label for="docpages" class="docmanual">Add document IDs or original PDF pages</label>
-  <input id="docpages" placeholder="e.g. D003, D012, 22, 83-90" autocomplete="off">
-  <div class="docbar docbottom"><span id="docstatus" role="status"></span><button id="docexport" class="primary" disabled>Download selected .md</button></div>
+  <p id="docscope"></p>
+  <div class="doccolumns">
+    <div class="docchoose">
+      <div class="docmodes"><button id="docbrowse" aria-pressed="true">Documents &amp; pages</button><button id="docsearch" aria-pressed="false">Search text</button></div>
+      <div id="docpick" class="docgroup">
+        <div class="docbar"><input id="docquery" type="search" aria-label="Filter documents" placeholder="Filter titles, groups or IDs"><select id="doctype" aria-label="Category"></select></div>
+        <div class="docbar docbulk"><button id="docall">Select shown</button><button id="docclear">Clear selection</button><span id="docmatches"></span></div>
+        <div id="doclist" role="group" aria-label="Document list"></div>
+        <label for="docpages" class="docmanual">Add document IDs or original PDF pages</label>
+        <input id="docpages" placeholder="e.g. D003, D012, 22, 83-90" autocomplete="off">
+      </div>
+      <div id="doctopic" class="docgroup" hidden>
+        <label for="docterms">Phrase or Folio Search request</label>
+        <textarea id="docterms" rows="4" maxlength="4096" spellcheck="false" placeholder='e.g. "retention" OR "保留金"'></textarea>
+        <div class="docbar"><label for="doccontext">Pages either side, within section</label><input type="number" id="doccontext" min="0" max="10" value="1"></div>
+        <label><input type="checkbox" id="docreadings" checked> Include unverified recovery readings</label>
+        <small>Searches all sections. A title match selects the start page. Pasted options can set context or turn readings off. Check nearby pages if the section boundary is uncertain.</small>
+        <div id="dochits" aria-live="polite"></div>
+      </div>
+    </div>
+    <aside class="docgroup docsend" aria-label="Handover">
+      <div class="docbar"><select id="docchat" aria-label="Conversation"></select><button id="docnew">New chat</button></div>
+      <small id="doctracking"></small>
+      <label id="docrepeat"><input id="docinclude" type="checkbox"> Include previously sent text</label>
+      <div class="docbar"><label for="doclimit">Tokens per part</label><input id="doclimit" type="number" min="1" step="1" list="doclimits" placeholder="No limit"><datalist id="doclimits"><option value="10000"><option value="30000"><option value="100000"></datalist></div>
+      <div id="docstatus" role="status"></div>
+      <small id="docestimate"></small>
+      <details id="docdetails"><summary>Review page ranges</summary><small id="docranges"></small></details>
+      <select id="docpart" aria-label="Part to download" hidden></select>
+      <button id="docexport" class="primary" disabled>Download selected .md</button>
+      <button id="docsent" hidden>Mark as sent</button>
+      <div id="docpictures"><button id="docimages" disabled>Download P1 images</button><small id="docimageinfo"></small></div>
+      <small id="docerror" role="alert"></small>
+    </aside>
+  </div>
 </dialog>
 <script src="./vendor/fflate.js"></script><script src="./vendor/ocr/tesseract.min.js"></script><script type="module" src="./app.js"></script></body></html>

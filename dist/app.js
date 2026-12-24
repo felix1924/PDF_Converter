@@ -113,7 +113,7 @@ $('#visual').onclick=e=>{const b=e.currentTarget;b.setAttribute('aria-checked',b
 documentPicker(()=>backendBase,download,report);
 function handoverLinks(job){
   const base=backendBase+'/api/jobs/'+encodeURIComponent(job.job_id)+'/download/';
-  return (job.has_transcript&&isLocalServer(backendBase)?'<button class="handover-link" data-pickjob="'+esc(job.job_id)+'" data-source="'+esc(job.filename)+'">Choose documents</button>':'')+
+  return ((job.has_transcript||job.has_handover)&&isLocalServer(backendBase)?'<button class="handover-link" data-pickjob="'+esc(job.job_id)+'" data-source="'+esc(job.filename)+'">Choose documents</button>':'')+
     (job.has_transcript?'<a class="handover-link" href="'+base+'transcript">AI Transcript .md</a>':'')+
     (job.has_handover?'<a class="handover-link" href="'+base+'handover">AI Handover ZIP</a>':'');
 }

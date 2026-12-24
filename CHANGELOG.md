@@ -6,6 +6,23 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.19.0] — 2026-12-24 — On-demand P1 images
+
+- Open an existing AI Handover ZIP or a completed job. Export the available saved JPEGs for selected physical PDF pages with source labels and checked footers. Report missing images separately.
+- Verify new handover text and image checksums. Retain structural checks for older ZIPs. Image requests remain independent of text delivery history.
+
+## [0.18.0] — 2026-12-24 — Local token budgets
+
+- Count the final Markdown using a cached o200k_base vocabulary or label the conservative UTF-8 estimate. Split at document or page boundaries, flag oversized single pages and offer individual parts or a ZIP.
+
+## [0.17.0] — 2026-12-24 — Incremental delivery
+
+- Track explicitly confirmed page ranges per conversation and transcript edition. Allow resending and new conversations. Support cumulative local receipts on the command line.
+
+## [0.16.0] — 2026-12-24 — Local topic search
+
+- Search bilingual text, titles, dates, amounts and optional recovery readings. Accept pasted Folio Search requests. Bound context to the section and distinguish unverified candidates from primary text.
+
 ## [0.15.0] — 2026-12-22 — Document classification and on-demand handover
 
 - Add **10 Document index.md** to full handovers. Classify bookmark titles and estimate unbookmarked sections from bilingual headings. Keep uncertain sections selectable and show P1 and missing-text counts.

@@ -16,18 +16,36 @@
 .handover-link{display:inline-flex;align-items:center;padding:9px 12px;border-radius:8px;background:#f2f0ff;color:#403580;border:1px solid #d8d1f6;font-size:.85rem;font-weight:600;text-decoration:none}
 .handover-link:hover{background:#e7e2ff}
 .handover-note{font-size:.88rem;line-height:1.6;margin:10px 0}
-#documents{width:min(810px,calc(100vw - 24px));max-height:92dvh}
+#documents{width:min(1040px,calc(100vw - 24px));max-height:92dvh}
 #documents[open]{display:flex;flex-direction:column;gap:12px}
 #documents .dialoghead,#docscope{margin:0}
 #documents .docbar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 #docsource{flex:1;min-width:140px;overflow-wrap:anywhere;font-size:.93rem}
 #docscope,#docstatus,#docmatches{font-size:.85rem;color:#59576c}
-#documents input:not([type=checkbox]),#doctype{font:inherit;font-size:.9rem;background:white;color:inherit;padding:10px;border:1px solid #d9d7e4;border-radius:8px;min-width:0}
+#documents input:not([type=checkbox]),#documents textarea,#documents select{font:inherit;font-size:.9rem;background:white;color:inherit;padding:10px;border:1px solid #d9d7e4;border-radius:8px;min-width:0}
+#documents select{appearance:auto}
+#documents .doccolumns{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}
+.docchoose,.docgroup{display:grid;gap:11px;grid-template-columns:minmax(0,1fr);min-width:0}
+.docgroup>label,.docgroup .docbar label,.docgroup summary{font-size:.86rem;font-weight:600}
+.docgroup summary{cursor:pointer}
+.docgroup small,#dochits{font-size:.82rem;line-height:1.5;color:#58566c;white-space:pre-line;overflow-wrap:anywhere}
+#docranges,#dochits{display:block;max-height:20dvh;overflow:auto}
+.docgroup small:empty,#dochits:empty{display:none}
+.docsend{padding:16px;border-radius:12px;background:#f8f8fc;border:1px solid var(--line)}
+.docsend #docstatus{font-size:1rem;font-weight:700;color:#302461}
+#docerror,#docestimate.warn{color:#92400e}
+#docchat{flex:1}#doclimit{width:125px}#doccontext{width:80px}
+#docpictures{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:12px}
+#docterms{resize:vertical;min-height:95px}
+.docmodes{display:flex;gap:4px;background:#f3f2f8;padding:4px;border-radius:10px}
+.docmodes button{flex:1;border:0;background:none;padding:8px}
+.docmodes button[aria-pressed=true]{color:#5032b1;background:white;box-shadow:0 1px 4px #27224819}
+#documents input[type=checkbox]{accent-color:var(--violet)}
 #docquery{flex:1 1 190px}#doctype{width:auto;max-width:100%}
 #documents .docbulk{justify-content:flex-start}
 #documents .docbulk button,#docindex{padding:7px 10px;font-size:.85rem}
 #docmatches{margin-left:auto}
-#doclist{border:1px solid var(--line);border-radius:10px;max-height:42dvh;min-height:90px;overflow:auto;overscroll-behavior:contain}
+#doclist{border:1px solid var(--line);border-radius:10px;height:clamp(150px,calc(88dvh - 384px),430px);overflow:auto;overscroll-behavior:contain}
 #doclist label{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px;cursor:pointer}
 #doclist label+label{border-top:1px solid var(--line)}
 #doclist label:hover{background:#faf9ff}#doclist label:has(input:checked){background:var(--pale)}
@@ -37,6 +55,10 @@
 #doclist strong{font-size:.82rem;color:#514395;font-variant-numeric:tabular-nums}
 .docmanual{font-size:.86rem;font-weight:600;margin-bottom:-5px}
 #documents button:disabled{cursor:default}
+@media(max-width:820px){
+  #documents .doccolumns{grid-template-columns:minmax(0,1fr);gap:14px}
+  #doclist{height:27dvh;overscroll-behavior:auto}
+}
 @media(max-width:560px),(max-height:620px){
   #documents[open]{display:block;padding:15px}
   #documents>*+*{margin-top:10px}

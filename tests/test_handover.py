@@ -1,7 +1,10 @@
 """All handover fixtures are synthetic and local."""
 import json
+from http.client import HTTPConnection
 from pathlib import Path
 import tempfile
+from threading import Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from zipfile import ZipFile
@@ -14,6 +17,7 @@ from backend.verify import check_progress, check_source
 from backend.exporters import export_markdown
 from backend.handover import automatic_handover, create_handover
 from backend.schema import PageResult
+from backend.server import ThreadingHTTPServer, make_handler
 
 
 class HandoverTests(unittest.TestCase):
@@ -77,6 +81,61 @@ class HandoverTests(unittest.TestCase):
             self.assertIn("未能安全分段", archive.read("01 Start here.md").decode())
             info = json.loads(archive.read("05 Source.json"))
             self.assertEqual(info["document_index"]["error"], "Ambiguous marker")
+
+    def test_on_demand_archive_session_and_job(self):
+        info = automatic_handover(self.pdf, self.md)
+        original = self.zip.read_bytes()
+        job = SimpleNamespace(summary=info)
+        manager = SimpleNamespace(get=lambda key: job if key == "test" else None)
+        handler = make_handler(manager, self.folder)
+        with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+
+            def post(data, upload=None, status=200):
+                conn = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+                try:
+                    body = json.dumps(data).encode()
+                    endpoint = "/api/documents"
+                    if upload is not None:
+                        endpoint += "/archive"
+                        body += b"\n" + upload
+                    conn.request("POST", endpoint, body=body)
+                    response = conn.getresponse()
+                    self.assertEqual(response.status, status)
+                    self.assertEqual(response.getheader("Cache-Control"), "no-store")
+                    raw = response.read()
+                    return raw if response.getheader("Content-Type") == "application/pdf" else json.loads(raw)
+                finally:
+                    conn.close()
+
+            try:
+                with patch("pymupdf.open", side_effect=AssertionError("Preview opened a PDF")):
+                    data = post({"action": "list"}, original)
+                    self.assertTrue(data["hashed"])
+                    key = data["key"]
+                    self.assertEqual(post({"action": "list", "job": "test"})["key"], key)
+                    search = {"action": "prepare", "key": key, "query": "Other reading", "context": 0}
+                    result = post({**search, **data["source"]})
+                    self.assertEqual(result["search"]["candidate_only"], "1")
+                    self.assertEqual(post({**search, "job": "test"}), result)
+                    self.assertNotIn("Second entry", result["texts"][0])
+                    changed = {**search, **data["source"], "candidates": "another index"}
+                    post(changed, status=400)
+                extract = {"action": "images", "pages": "1-2", "key": key}
+                for pdf in (post(extract, original), post({**extract, "job": "test"})):
+                    with fitz.open(stream=pdf, filetype="pdf") as doc:
+                        self.assertEqual(len(doc), 1)
+                        self.assertEqual(doc[0].get_label(), "A-8")
+                post({**extract, "key": "stale"}, original, 400)
+                post({"action": "list"}, b"not a ZIP", 400)
+                altered = self.folder / "changed.zip"
+                with ZipFile(self.zip) as src, ZipFile(altered, "w") as dest:
+                    for name in src.namelist():
+                        dest.writestr(name, src.read(name) + (b"x" if name.startswith("04 ") else b""))
+                self.assertIn("Changed 04", post({"action": "list"}, altered.read_bytes(), 400)["error"])
+                self.assertEqual(original, self.zip.read_bytes())
+            finally:
+                server.shutdown()
 
     def test_source_and_unverified_log(self):
         create_handover(self.pdf, self.text, self.zip)

@@ -7,7 +7,7 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.15.0
+## Automatic AI handover in 0.19.0
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 
@@ -28,10 +28,10 @@ python -m backend.runner "bundle.pdf" "output" --handover-from "bundle - Folio.m
 
 The ZIP includes **10 Document index.md** when Folio can identify a complete sequence of pages. It lists titles, categories, physical PDF ranges, P1 counts and pages without usable text. It omits page bodies. Titles may still contain confidential information. Only share material with authorised readers.
 
-1. Click **Choose documents** on a completed job or in Session history. For a saved bundle, click **Open AI transcript** and select the complete **AI Transcript.md** or **02 Transcript.md**. This works with existing v0.14 transcripts. The local Python companion uses the saved text alone. It makes no model calls and does not reopen the PDF or rerun OCR.
+1. Click **Choose documents** on a completed job or in Session history. For a saved bundle, click **Open AI transcript or ZIP** and select **AI Handover.zip** for all features. You can also open a complete **AI Transcript.md** or **02 Transcript.md** for text alone. A working draft or a previous excerpt cannot replace the full transcript.
 2. If you already know what you need, filter by category or search titles, bookmark groups or IDs. Tick individual documents or click **Select shown**. Filtering preserves previous selections. **Clear selection** resets them.
 3. Otherwise, click **Download index** and give an authorised AI that file and your question. The index asks for a final line such as `D003, D012, 22, 83-90`. Paste that line into **Add document IDs or original PDF pages**. Use IDs only with the same index and transcript.
-4. Check the selection and click **Download selected .md**. Folio combines checked documents and typed ranges, includes overlapping pages once in PDF order, and keeps the original labels and readable review notes. The selection includes text only. Use the matching ZIP for the referenced P1 images and verification records.
+4. Check **Review page ranges** and download the selection. Folio combines checked documents and typed ranges, includes overlapping pages once in PDF order, and keeps the original labels and readable review notes. Images are a separate download.
 
 Classification uses English and Chinese title rules. A bookmark runs to the next distinct start page. Bookmarks starting together can share a range. Without bookmarks, or before the first one, Folio estimates boundaries from headings and limits each group to eight pages. Check neighbouring pages for continuations and unrelated material before sharing. Unclassified pages remain selectable. A missing category does not establish that the bundle lacks that type of document.
 
@@ -41,6 +41,47 @@ The same feature is available from the project directory. Omit all selection opt
 python -m backend.documents "02 Transcript.md" "Document index.md"
 python -m backend.documents "02 Transcript.md" "Selected.md" --docs D003,D012 --pages 22,83-90
 python -m backend.documents "02 Transcript.md" "Pleadings and orders.md" --category pleadings,orders
+```
+
+### Search by topic
+
+Choose **Search text** to search the entire bundle. This tab uses its own selection. Type a phrase, a number, a date, or several alternatives joined by `OR`. An AI can also return a block to paste directly.
+
+```text
+Folio Search
+"retention" OR "保留金"
+Context: 1
+Include recovery candidates: Yes
+```
+
+Folio searches page text and section titles, including parent bookmarks. A matching title selects the section's first page. The optional context adds 0–10 pages on each side within the same section. Check adjacent sections for continuations. Dates with a four-digit year support day-first numeric, ISO, Chinese and common English formats. Amounts can match across thousands separators and decimal precision. Verify the sign, currency and surrounding table.
+
+With the ZIP open, Folio also searches saved alternative readings in **04 Verification index.md**. Clear **Include unverified recovery readings** to exclude them. A pasted request cannot override that opt-out. The exported notes separate candidate hits from page text and show up to three short candidate lines per part. Verify these against the image. A search can miss untranscribed text, synonyms and OCR errors.
+
+### Send only new pages and control the text budget
+
+- **Chat 1** starts empty. After actually supplying a download to the intended recipient, click **Mark downloaded text as sent** or **Mark all parts as sent**. Folio tracks page ranges for that exact transcript and recovery index in this browser tab. It cannot see the recipient's conversation. Downloads alone change nothing. If session storage is unavailable, the record lasts only until the dialog closes.
+- Already sent pages are omitted from later text downloads in the same chat. Select **Include previously sent text** for a fresh copy or a new search note on those pages. Use **New chat** when the recipient or context changes. Reopen a previous record with the chat selector. No case text or search terms are written to the chat record.
+- Leave **Tokens per part** empty for one Markdown file or enter a positive limit such as 10000. Folio counts the final text, including headings, warnings and search notes. It prefers section boundaries, splits long documents between pages and flags a single over-budget page intact. Download all parts in a ZIP or select one part at a time. Check the ranges again after marking a part sent, as the remaining pages are regrouped.
+- The optional `tiktoken` package and a locally cached, checksum-verified `o200k_base` vocabulary enable exact ordinary-text counts for that encoding. Folio checks `TIKTOKEN_CACHE_DIR` or `DATA_GYM_CACHE_DIR` when configured. Otherwise it checks `~/.folio/tokenizer-cache`, the default temporary `data-gym-cache` and `local-review/tokenizer-cache`. Without a usable cache it displays a conservative UTF-8 byte estimate. It never downloads a vocabulary. Allow separately for images, conversation history, instructions, replies and other tokenizers.
+
+### Export saved P1 images
+
+Use **Documents & pages** to select physical pages, then choose **P1 images**. This PDF covers the available P1 images across the current selection, independently of sent text or the chosen text part. Folio shows pages without saved images. Use the original bundle for those pages or for finer detail. Select fewer pages if the output exceeds 128 MiB.
+
+The companion reuses the scaled JPEGs and checks the review log, page labels and footers. New ZIPs also include per-file SHA-256 checks for the transcript, verification index, review log and image parts. Older handovers have fewer integrity checks. These checks cannot authenticate the document or confirm OCR accuracy. Keep the original ZIP and edit a separate copy of the review log.
+
+No new OCR, model call or source PDF access is required. A saved ZIP opened through the browser goes to the local companion in a temporary file during opening and again when requesting images. Only the text is used for selection. Completed jobs read their saved handover directly. Use the command line for ZIPs larger than 4 GiB.
+
+### Command-line delivery
+
+Search, categories, IDs and page ranges on the same command are combined. Output uses a new path with the appropriate extension. A receipt records all text in that export plus any earlier receipt supplied. Reuse it only after sending every included part in the same conversation. Keep the receipt local.
+
+```powershell
+python -m backend.delivery "AI Handover.zip" "Topic" --search "retention OR 保留金" --context 1 --limit 10000
+python -m backend.delivery "AI Transcript.md" "First" --category pleadings --receipt "First.json"
+python -m backend.delivery "AI Transcript.md" "Next" --category pleadings,orders --sent "First.json" --receipt "Next.json"
+python -m backend.delivery "AI Handover.zip" "Images" --pages 3,12-15 --images
 ```
 
 ### Compact AI transcripts

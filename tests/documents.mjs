@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {isLocalServer, selectionFor} from '../dist/documents.js';
+import {isLocalServer, selectionFor, conversations, mergePages} from '../dist/documents.js';
 
 const book = {pages: 6, documents: [
   {id: 'D001', start: 1, end: 2}, {id: 'D002', start: 3, end: 5}, {id: 'D003', start: 6, end: 6}
@@ -17,4 +17,27 @@ assert.ok(isLocalServer('http://localhost'));
 for (const bad of ['https://example.org', 'http://localhost.example.org', 'http://127.0.0.1@other']) {
   assert.equal(isLocalServer(bad), false);
 }
-console.log('Document selection tests passed.');
+assert.equal(mergePages(6,'2, 3–5','1-2, 6'),'1–6');
+assert.throws(()=>mergePages(6,'1-7'));
+const memory=new Map();
+const store={getItem:key=>memory.get(key)??null,setItem:(key,value)=>memory.set(key,value)};
+const source={...book,key:'edition1'};
+const chats=conversations(source,store);
+assert.equal(chats.sent,'');
+assert.equal(memory.size,0);
+chats.confirm('1–2');
+chats.confirm('2, 5');
+assert.equal(chats.sent,'1–2, 5');
+chats.add();
+assert.equal(chats.sent,'');
+chats.confirm('4');
+const resumed=conversations(source,store);
+assert.equal(resumed.sent,'4');
+resumed.switchTo(0);
+assert.equal(resumed.sent,'1–2, 5');
+assert.equal(conversations({...book,key:'other'},store).sent,'');
+const temporary=conversations(source,undefined);
+temporary.confirm('2');
+assert.equal(temporary.persistent,false);
+assert.equal(temporary.sent,'2');
+console.log('Document selection, incremental delivery and session isolation passed.');

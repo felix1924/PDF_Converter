@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import asdict, dataclass, field
 from html import unescape
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -198,8 +199,14 @@ def parse_draft(doc: fitz.Document, binding: dict, text: str, *, scan_regions=Fa
     return entries
 
 
-def _images(doc, entries, archive, *, max_bytes=16*1024*1024, max_pages=40):
+def _images(doc, entries, archive, *, max_bytes=16*1024*1024, max_pages=40, hashes=None):
     """Flatten visible pages only. Keep original page numbers even across parts."""
+    def save_part(name, volume):
+        data = volume.tobytes(deflate=True)
+        if hashes is not None:
+            hashes[name] = hashlib.sha256(data).hexdigest()
+        archive.writestr(name, data, compress_type=ZIP_STORED)
+
     part = 0
     size = 0
     out = None
@@ -214,7 +221,7 @@ def _images(doc, entries, archive, *, max_bytes=16*1024*1024, max_pages=40):
             data = pix.tobytes("jpeg", jpg_quality=92)
             if out is None or len(out) >= max_pages or size + len(data) > max_bytes:
                 if out is not None:
-                    archive.writestr(name, out.tobytes(deflate=True), compress_type=ZIP_STORED)
+                    save_part(name, out)
                     out.close()
                 part += 1
                 name = f"03 Source pages {part:03d}.pdf"
@@ -230,14 +237,14 @@ def _images(doc, entries, archive, *, max_bytes=16*1024*1024, max_pages=40):
                              fontname="helv" if caption.isascii() else "china-t")
             size += len(data)
         if out is not None:
-            archive.writestr(name, out.tobytes(deflate=True), compress_type=ZIP_STORED)
+            save_part(name, out)
     finally:
         if out is not None and not out.is_closed:
             out.close()
     return part
 
 
-def _documents(doc, entries, volumes, binding, legacy, archive=None):
+def _documents(doc, entries, volumes, binding, legacy, archive=None, *, image_hashes=None):
     counts = Counter(e.priority for e in entries)
     provenance = ("舊草稿或舊檢查點沒有原始雜湊紀錄。指紋只識別今次打包所用的 PDF。"
                   if legacy else "今次原 PDF 指紋與草稿紀錄相符。")
@@ -357,16 +364,21 @@ def _documents(doc, entries, volumes, binding, legacy, archive=None):
         documents["10 Document index.md"] = catalogue.index()
         manifest["document_index"] = {"count": len(catalogue.docs), "categories": dict(
             Counter(d.category for d in catalogue.docs))}
-        start = ("只查部分文件時，先交 10 Document index.md，按文件代號或頁碼在 Folio 的 "
-                 "Choose documents 匯出節錄。需要整卷時才交 02 Transcript.md。")
+        start = ("只查部分文件時，先交 10 Document index.md。在 Folio 開啟本交接 ZIP，按文件代號、頁碼或關鍵詞"
+                 "匯出節錄。可另取指定頁的 P1 圖片。需要整卷時才交 02 Transcript.md。")
     except ValueError as exc:
         # An ambiguous page marker must not cost the user the complete handover.
         manifest["document_index"] = {"error": str(exc)}
         start = "未能安全分段，請使用 02 Transcript.md 及 04 Verification index.md。"
+    verification = "\n\n".join(index)
+    manifest["text_sha256"] = {name: hashlib.sha256(text.encode()).hexdigest() for name, text in (
+        ("02 Transcript.md", ai_text), ("04 Verification index.md", verification), ("06 Review log.jsonl", log))}
+    if image_hashes is not None:
+        manifest["image_sha256"] = image_hashes
     documents.update({
         "01 Start here.md": start + "只供獲授權的 AI 使用。需要核對時才另取相關圖冊及索引。\n\n" + brief,
         "02 Transcript.md": ai_text,
-        "04 Verification index.md": "\n\n".join(index),
+        "04 Verification index.md": verification,
         "05 Source.json": json.dumps(manifest, ensure_ascii=False, indent=2),
         "06 Review log.jsonl": log,
         "07 Recovery assessment.md": report,
@@ -429,10 +441,11 @@ def create_handover(source: Path, draft: str, target: Path, *, column_device=Non
             _recover_pages(source, binding, entries, recovery_device or column_device)
         with new_output(output) as tmp:
             with ZipFile(tmp, "w", compression=ZIP_DEFLATED) as archive:
-                volumes = _images(doc, entries, archive)
+                hashes = {}
+                volumes = _images(doc, entries, archive, hashes=hashes)
                 header = draft.split("<!-- folio-page -->", 1)[0]
                 legacy = "<!-- folio-sha256 " not in header or "<!-- folio-legacy-checkpoint -->" in header
-                documents = _documents(doc, entries, volumes, binding, legacy, archive)
+                documents = _documents(doc, entries, volumes, binding, legacy, archive, image_hashes=hashes)
                 for name, text in documents.items():
                     archive.writestr(name, text.encode("utf8"))
     # Keep the single upload directly accessible, even outside the UI.

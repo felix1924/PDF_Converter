@@ -19,12 +19,13 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
 from . import __version__
 from .assessment import assess_readings, summary
 from .checkpoint import CheckpointStore, atomic_write_text, compute_pdf_binding, file_sha256
 from .coverage import alternative, export_text
-from .documents import Catalogue
+from .delivery import Bundle, TEXT_LIMIT
 from .engines import get_gpu_info
 from .exporters import ENGINE_DISPLAY
 from .handover import create_handover
@@ -635,29 +636,98 @@ def make_handler(manager: JobManager, dist_dir: Path):
                 target = target / "index.html"
             self._send_file(target)
 
+        def _deliver_archive(self, data, source, *, uploaded=False):
+            with ZipFile(source) as archive:
+                bundle = Bundle.from_archive(archive)
+                if data.get("action") == "images":
+                    pdf = bundle.images(archive, data)
+                    self.send_response(HTTPStatus.OK)
+                    self._send_cors_headers()
+                    self.send_header("Content-Type", "application/pdf")
+                    self.send_header("Content-Length", str(len(pdf)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(pdf)
+                    return
+                if uploaded:
+                    # Only the two text entries stay in the tab. The original
+                    # File is needed again only to request a saved P1 image.
+                    if data.get("action") != "list":
+                        raise ValueError("Open the handover ZIP first.")
+                    self._send_json({**bundle.listing(), "source": {
+                        "transcript": bundle.transcript, "candidates": bundle.candidates}})
+                else:
+                    self._deliver_text(data, bundle)
+
+        def _deliver_text(self, data, bundle):
+            action = data.get("action")
+            if action == "list":
+                self._send_json(bundle.listing())
+            elif action == "prepare":
+                bundle.check_key(data.get("key"))
+                self._send_json(bundle.prepare(data))
+            elif action == "excerpt":  # v0.15 companion clients
+                text = bundle.book.excerpt(data.get("ids", []), data.get("categories", []), data.get("pages", ""))
+                self._send_json({"markdown": text})
+            else:
+                raise ValueError("Choose a text action, or open an AI Handover ZIP for P1 images.")
+
+        def _delivery_request(self, upload):
+            length = int(self.headers.get("Content-Length", "0"))
+            if upload:
+                # One bounded JSON control line followed by raw ZIP bytes.
+                # No client paths, base64 copies, extracted directories or persistent sessions.
+                if not 0 < length <= 4 * 1024**3:
+                    raise ValueError("Select a ZIP up to 4 GiB or use the local command line.")
+                header = self.rfile.readline(min(length, 1024**2))
+                if not header.endswith(b"\n"):
+                    raise ValueError("Invalid archive request.")
+                data = json.loads(header)
+                if not isinstance(data, dict) or data.get("action") not in ("list", "images"):
+                    raise ValueError("Invalid archive operation.")
+                left = length - len(header)
+                with tempfile.TemporaryFile() as tmp:
+                    while left:
+                        block = self.rfile.read(min(left, 1024**2))
+                        if not block:
+                            raise ValueError("Incomplete archive.")
+                        tmp.write(block)
+                        left -= len(block)
+                    tmp.seek(0)
+                    self._deliver_archive(data, tmp, uploaded=True)
+                return
+            if not 0 < length <= 2 * TEXT_LIMIT:
+                raise ValueError("Choose a smaller transcript or use the local command line.")
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError("Invalid handover request.")
+            if "job" in data:
+                if not isinstance(data["job"], str) or not re.fullmatch(r"[A-Za-z0-9_-]+", data["job"]):
+                    raise ValueError("Invalid job.")
+                job = manager.get(data["job"])
+                outputs = job.summary if job and job.summary else {}
+                if outputs.get("output_handover") and Path(outputs["output_handover"]).is_file():
+                    self._deliver_archive(data, Path(outputs["output_handover"]))
+                    return
+                if not outputs.get("output_transcript"):
+                    raise ValueError("This job has no saved handover.")
+                bundle = Bundle(Path(outputs["output_transcript"]).read_text("utf8"))
+            else:
+                bundle = Bundle(data.get("transcript"), data.get("candidates"))
+            self._deliver_text(data, bundle)
+
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
 
-            if path == "/api/documents":
-                # In-memory text only. Neither a file path nor a URL is accepted.
+            if path in ("/api/documents", "/api/documents/archive"):
                 try:
-                    length = int(self.headers.get("Content-Length", "0"))
-                    if not 0 < length <= 128 * 1024 * 1024:
-                        self.close_connection = True
-                        raise ValueError("Choose an AI transcript under 128 MB.")
-                    data = json.loads(self.rfile.read(length))
-                    if not isinstance(data, dict) or not isinstance(data.get("transcript"), str):
-                        raise ValueError("A complete Folio AI transcript is required.")
-                    book = Catalogue(data["transcript"])
-                    if data.get("action") == "list":
-                        self._send_json({**book.summary(), "index": book.index()})
-                    elif data.get("action") == "excerpt":
-                        text = book.excerpt(data.get("ids", []), data.get("categories", []), data.get("pages", ""))
-                        self._send_json({"markdown": text})
-                    else:
-                        raise ValueError("Choose list or excerpt.")
+                    self._delivery_request(path.endswith("/archive"))
+                except (OSError, BadZipFile):
+                    self.close_connection = True
+                    self._send_json({"error": "Cannot read this handover. Open the original Folio file."}, status=400)
                 except (ValueError, TypeError, RecursionError) as exc:
+                    self.close_connection = True
                     self._send_json({"error": str(exc)}, status=400)
                 return
 
