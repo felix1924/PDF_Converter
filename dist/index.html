@@ -4,7 +4,9 @@
 <aside class="sidebar"><a class="brand" href="#converter"><img src="./assets/mark.svg" alt="">Folio</a>
 <div class="nav-label">Workspace</div><nav aria-label="Workspace"><button class="nav active" data-view="converter"><i data-icon="convert"></i><span>Converter</span></button><button class="nav" data-view="history"><i data-icon="history"></i><span>Session history</span></button></nav>
 <div class="rail-bottom"><button class="nav" data-guide><i data-icon="book"></i><span>Conversion guide</span></button><div class="workspace-id"><span class="avatar"><i data-icon="briefcase"></i></span><div>Personal workspace<small>Private session</small></div></div></div></aside>
-<div class="workspace"><header><div class="crumb"><i data-icon="panel"></i><span>Workspace</span><b>/</b><strong id="crumb">Converter</strong></div><span class="local" id="enginebadge"><i data-icon="shield"></i><span>Local processing</span></span></header>
+<div class="workspace"><header><div class="crumb"><i data-icon="panel"></i><span>Workspace</span><b>/</b><strong id="crumb">Converter</strong></div>
+<div class="header-actions"><span class="local" id="enginebadge"><i data-icon="shield"></i><span>Local processing</span></span>
+<button id="uiLanguage" type="button" lang="en" aria-label="Switch interface to English"><i data-icon="lang"></i><span>English</span></button></div></header>
 <main><div id="converter"><div class="intro"><div class="eyebrow"><span></span>Document workspace</div><h1>Bundle converter</h1><p>Turn multilingual case bundles into structured, AI-ready Markdown.</p></div>
 <div class="grid"><div class="maincol"><section class="card source"><div class="cardhead"><span class="iconbox"><i data-icon="files"></i></span><div><h2>Source document</h2><p>Import a PDF to start your conversion.</p></div></div>
 <input type="file" id="file" accept=".pdf,application/pdf" hidden>
@@ -27,7 +29,7 @@
 <section id="review" class="card review" hidden></section>
 <div class="privacy"><i data-icon="lock"></i>Files stay on your device throughout conversion.</div></div>
 <div id="history" hidden><div class="intro"><div class="eyebrow"><span></span>Document workspace</div><h1>Session history</h1><p>Reopen conversions from this tab. Closing or refreshing the tab clears this list.</p></div><section id="records" class="card"></section></div>
-<div id="alert" role="alert" hidden></div><div id="live" class="sr" aria-live="polite"></div></main></div></div>
+<div id="alert" role="alert" hidden><span></span><details hidden><summary>Technical details</summary><pre></pre></details></div><div id="live" class="sr" aria-live="polite"></div></main></div></div>
 <dialog id="dialog"><div class="dialoghead"><h2 id="dialogtitle"></h2><button class="iconbtn" id="close" aria-label="Close dialog"><i data-icon="x"></i></button></div><div id="dialogbody"></div></dialog>
 <dialog id="documents" aria-labelledby="doctitle">
   <div class="dialoghead"><h2 id="doctitle">Choose documents</h2><button class="iconbtn" id="docclose" aria-label="Close document picker"><i data-icon="x"></i></button></div>
@@ -57,6 +59,7 @@
       <small id="doctracking"></small>
       <label id="docrepeat"><input id="docinclude" type="checkbox"> Include previously sent text</label>
       <div class="docbar"><label for="doclimit">Tokens per part</label><input id="doclimit" type="number" min="1" step="1" list="doclimits" placeholder="No limit"><datalist id="doclimits"><option value="10000"><option value="30000"><option value="100000"></datalist></div>
+      <small class="limithelp">Leave blank for one file. Enter 10000 for smaller parts.</small>
       <div id="docstatus" role="status"></div>
       <small id="docestimate"></small>
       <details id="docdetails"><summary>Review page ranges</summary><small id="docranges"></small></details>

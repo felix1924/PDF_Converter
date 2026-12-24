@@ -144,6 +144,15 @@ class TopicSearchTests(unittest.TestCase):
             self.assertEqual(result.hits, {2, 3})
             self.assertEqual(result.pages, {1, 2, 3})
 
+    def test_chinese_search_alternatives_preserve_literal_phrases(self):
+        book = Catalogue(transcript("保留金", "Retention", "甲或乙", "甲", "乙", "甲 或 乙"))
+        self.assertEqual(search(book, "保留金 或 retention").hits, {1, 2})
+        self.assertEqual(search(book, "「保留金」 或 「retention」").hits, {1, 2})
+        self.assertEqual(search(book, "「甲 或 乙」").hits, {3, 6})
+        self.assertEqual(search(book, "甲或乙").hits, {3, 6})
+        with self.assertRaises(ValueError):
+            search(book, "保留金 或")
+
     def test_query_operators_are_not_regex_or_arbitrary_instructions(self):
         book = Catalogue(transcript("key", "key.*", "yes or no"))
         self.assertEqual(search(book, 'key.*').hits, {2})

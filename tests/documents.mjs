@@ -8,6 +8,11 @@ assert.equal(selectionFor(book, [], '').count, 0);
 assert.deepEqual(selectionFor(book, new Set(['D001']), 'd002，D001, 2–4,6'), {
   ids: ['D001', 'D002'], pages: '2–4,6', count: 6
 });
+assert.deepEqual(selectionFor(book, [], 'Ｄ００１、第 ３ 至 ５ 頁、6'), {
+  ids: ['D001'], pages: '3-5,6', count: 6
+});
+assert.throws(()=>selectionFor(book, [], '第 6 至 3 頁'));
+assert.throws(()=>selectionFor(book, [], '第 4 至 7 頁'));
 for (const bad of ['d006', '7', '4-2', '-1', '1,', '0', '1.5', '1–7']) {
   assert.throws(() => selectionFor(book, [], bad));
 }

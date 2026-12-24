@@ -19,6 +19,17 @@ from .documents import Catalogue, Page, _ranges
 _MIB = 1024 * 1024
 _PART_LIMIT = 32 * _MIB
 _OUTPUT_LIMIT = 128 * _MIB
+
+
+def require_checksums(manifest: dict) -> None:
+    """File checksums became mandatory for newly written ZIPs in 0.19."""
+    version = re.match(r"^([0-9]+)\.([0-9]+)\.", str(manifest.get("folio_version", "")))
+    if version and (int(version[1]), int(version[2])) >= (0, 19) and (
+            not isinstance(manifest.get("text_sha256"), dict)
+            or not isinstance(manifest.get("image_sha256"), dict)):
+        raise ValueError("Missing checksums in the Folio manifest.")
+
+
 _REFERENCE = re.compile(r"(?:^| · )(03 Source pages ([0-9]{3,8})\.pdf) p\.([1-9][0-9]{0,5})(?= · |$)")
 
 
@@ -150,9 +161,7 @@ def extract_images(book: Catalogue, pages: set[int], archive: ZipFile) -> bytes:
             or manifest.get("page_count") != book.total
             or manifest.get("labels") != [p.label for p in book.pages]):
         raise ValueError("Source manifest differs from the transcript.")
-    if str(manifest.get("folio_version", "")).startswith("0.19.") and (
-            not isinstance(manifest.get("text_sha256"), dict) or "image_sha256" not in manifest):
-        raise ValueError("Missing checksums in the Folio manifest.")
+    require_checksums(manifest)
     parts, counts = _validate_log(book, archive, selected, manifest.get("text_sha256"))
     hashes = manifest.get("image_sha256")
     if "image_sha256" in manifest and (not isinstance(hashes, dict) or hashes.keys() != counts.keys()):

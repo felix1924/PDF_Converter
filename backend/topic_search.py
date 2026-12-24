@@ -38,13 +38,13 @@ def _request(query, context, include_candidates):
         else:
             raise ValueError("Use one phrase line and optional Context (0–10) and Include recovery candidates (Yes/No).")
 
-    # Split only on standalone OR outside quotes. All search text is literal.
+    # Split only on standalone OR or 或 outside quotes. All search text is literal.
     terms = []
     phrase = []
     quoted = False
-    text = lines[0].replace("“", '"').replace("”", '"')
+    text = re.sub("[“”「」]", '"', lines[0])
     for token in re.findall(r'"[^"]*"|[^"\s]+|"', text) + ["OR"]:
-        if token.casefold() == "or":
+        if token.casefold() in ("or", "或"):
             term = " ".join(phrase).strip()
             if not any(c.isalnum() for c in term) or len(terms) >= 32:
                 raise ValueError("Provide 1–32 non-empty phrases separated by OR.")

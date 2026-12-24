@@ -16,6 +16,35 @@
 .handover-link{display:inline-flex;align-items:center;padding:9px 12px;border-radius:8px;background:#f2f0ff;color:#403580;border:1px solid #d8d1f6;font-size:.85rem;font-weight:600;text-decoration:none}
 .handover-link:hover{background:#e7e2ff}
 .handover-note{font-size:.88rem;line-height:1.6;margin:10px 0}
+.header-actions{display:flex;align-items:center;gap:12px}
+#uiLanguage{padding:6px 11px;font-size:.85rem;white-space:nowrap;gap:6px}
+#uiLanguage .ic{width:16px;height:16px;color:#6851b4}
+#alert details{margin-top:8px}
+#alert pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}
+:lang(zh-HK):root{font-family:DM,"Microsoft JhengHei UI","PingFang HK","Noto Sans TC",sans-serif}
+html[lang=zh-HK] :is(h1,h2,h3,.sample h3,.drop h3){font-family:inherit;letter-spacing:.015em;line-height:1.4}
+html[lang=zh-HK] :is(.intro p,.cardhead p,.setting small,.switchrow small,.sample p,.handover-note,.guide p,.warning){line-height:1.7}
+html[lang=zh-HK] :is(.setting small,.switchrow small,.sample p,.docgroup small,#docscope){font-size:.88rem}
+html[lang=zh-HK] :is(.setting select,.advanced summary,.switchrow small){line-height:1.55}
+html[lang=zh-HK] :is(.reviewtools,.geminibar,.pagestatushead,.record){flex-wrap:wrap}
+html[lang=zh-HK] .record .row{margin-left:auto}
+html[lang=zh-HK] .record .row button{margin-left:0}
+html[lang=zh-HK] .reviewtools select{max-width:100%}
+html[lang=zh-HK] .reviewtools{justify-content:flex-start}
+html[lang=zh-HK] .docsend #doclimit{flex:1;max-width:128px;min-width:95px}
+html[lang=zh-HK] .docsend .limithelp{margin-top:-5px}
+@media(max-width:660px){
+  .crumb>span,.crumb>b,.crumb>.ic{display:none}
+  .header-actions{gap:6px}
+  #uiLanguage{padding:5px 8px}
+  html[lang=zh-HK] .supported{gap:10px;flex-wrap:wrap}
+  .record{flex-wrap:wrap}
+}
+@media(max-width:460px){
+  .header-actions .local{max-width:36vw;overflow:hidden;white-space:nowrap}
+  .local span{overflow:hidden;text-overflow:ellipsis}
+  #uiLanguage .ic{display:none}
+}
 #documents{width:min(1040px,calc(100vw - 24px));max-height:92dvh}
 #documents[open]{display:flex;flex-direction:column;gap:12px}
 #documents .dialoghead,#docscope{margin:0}

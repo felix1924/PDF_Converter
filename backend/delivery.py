@@ -12,7 +12,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 from .budget import plan
 from .documents import Catalogue, _page_set, _ranges
 from .outputs import free_path, new_output
-from .source_pages import extract_images, read_member, select_images
+from .source_pages import extract_images, read_member, require_checksums, select_images
 from .topic_search import search
 
 
@@ -43,9 +43,7 @@ class Bundle:
         if not isinstance(meta, dict):
             raise ValueError("Invalid Folio source manifest.")
         hashes = meta.get("text_sha256")
-        if str(meta.get("folio_version", "")).startswith("0.19.") and (
-                not isinstance(hashes, dict) or not isinstance(meta.get("image_sha256"), dict)):
-            raise ValueError("Missing checksums in the Folio manifest.")
+        require_checksums(meta)
 
         def verified(name):
             data = read_member(archive, name, TEXT_LIMIT)

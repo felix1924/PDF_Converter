@@ -1,5 +1,16 @@
 # Folio — Legal Bundle Converter
 
+## 繁體中文快速上手
+
+雙擊 `start_folio_gpu.bat` 開啟 Folio。首次開啟會顯示繁體中文，按右上角 **English** 可切換語言。這個選擇只影響操作畫面，文件原文和檔名照舊。
+
+1. **處理新文件冊**　按「選擇 PDF」，一般可沿用建議設定，再按「開始處理」。完成後到「處理紀錄」找回檔案。
+2. **核對或修改文字**　將工作草稿與原頁並排核對。改好後按「下載工作草稿」保存，或按「用這份草稿製作 AI 交接包」。
+3. **選取文件交給 AI**　已有交接包可直接開啟，毋須重新辨認。可以輸入「第 3 至 5 頁、8」，或按「搜尋全卷」輸入「保留金 或 retention」。用「下載文件索引」先問 AI 需要哪些文件，也可以節省用量。
+4. **交付前核對**　查看所選頁碼，再下載文字稿。Folio 不會替你傳送。實際交給 AI 後才標記為已交。換對話時請按「新對話」。引用前請核對相關原圖，尤其是金額、日期、刪改及手寫內容。
+
+## Overview
+
 Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles into:
 1. A **lossless Searchable PDF (`.pdf`)** for fast `Ctrl+F` searching in Adobe Acrobat / PDF viewers (keeps original scan images, bookmarks, and page labels without bloating file size);
 2. An **AI-ready Markdown (`.md`)** index with a Master Table of Contents, page-by-page citations, and review alerts;
@@ -7,7 +18,9 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.19.0
+## Automatic AI handover in 0.20.0
+
+Use **English** at the top right to follow the English labels below. **繁體中文** switches back. The browser remembers the interface preference when local storage is available. The OCR language choices are independent.
 
 Run a whole PDF through the local Python converter with Markdown enabled. Folio automatically saves two additional files beside the working draft. They are also available from the completed job and Session history. Browser-only conversion, pages-only extracts and paused jobs do not generate a full handover.
 

@@ -6,6 +6,12 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.20.0] — 2026-12-24 — Traditional Chinese interface
+
+- Default to Hong Kong Traditional Chinese and remember the English or Chinese interface choice locally. Translate the controls, guide, progress, review prompts and handover workflow while preserving document text and OCR settings.
+- Accept Chinese page notation, full-width digits and alternatives separated by a standalone 或. Keep the existing English search syntax.
+- Apply the file checksum requirement introduced in 0.19 to subsequent handover versions.
+
 ## [0.19.0] — 2026-12-24 — On-demand P1 images
 
 - Open an existing AI Handover ZIP or a completed job. Export the available saved JPEGs for selected physical PDF pages with source labels and checked footers. Report missing images separately.
