@@ -1,0 +1,27 @@
+/* Folio's local document reader and the shared page-label lookup. */
+.folio-reader{min-width:0;font-size:.88rem;line-height:1.55;overflow-wrap:anywhere}
+.folio-reader summary{cursor:pointer;font-weight:600;color:#5032b1}
+.folio-reader small{display:block;line-height:1.5;font-size:.8rem;color:#5a586d;margin-top:4px}
+#documents .folio-reader .rd-warn{color:#89420a}
+.folio-reader .rd-line{display:flex;align-items:center;gap:6px 9px;flex-wrap:wrap;margin:7px 0}
+#documents .folio-reader button,#documents .folio-reader select{padding:6px 9px;font-size:.82rem;max-width:100%}
+#documents .folio-reader input[type=text]{flex:1 1 120px;padding:7px}
+.folio-reader .rd-line>label{display:flex;align-items:center;min-width:0;gap:8px;flex:1 1 180px;cursor:pointer}
+.folio-reader input[type=checkbox]{width:16px;height:16px;flex:none;margin:0}
+.folio-reader textarea{width:100%;margin-top:5px}
+.folio-reader .rd-list{max-height:clamp(290px,50dvh,620px);overflow:auto;border:1px solid var(--line);border-radius:10px;margin:7px 0}
+.folio-reader article{padding:5px 12px 10px}
+.folio-reader article:has(input:checked){background:#faf9ff}
+.folio-reader article+article{border-top:1px solid var(--line)}
+.folio-reader article p{margin:5px 0;white-space:pre-line;font-size:.94rem;line-height:1.65;color:#252331}
+.folio-reader .rd-page:not(:empty){background:#f8f8fc;border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:7px}
+.folio-reader .rd-page pre{padding:8px;margin:8px 0;background:white;border-radius:6px;max-height:32dvh;overflow:auto;color:#252331;font:inherit;font-size:.94rem;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.folio-reader .rd-page .rd-line:first-child{margin-top:0}
+.folio-reader .rd-page .rd-line:last-child{margin-bottom:0}
+.folio-reader .rd-page strong{color:#493d85;margin-right:auto}
+.folio-reader .rd-warn:not(:empty){max-height:15dvh;overflow:auto}
+@media(max-width:560px){
+  .folio-reader .rd-list{max-height:60dvh}
+  .folio-reader article{padding-inline:9px}
+  .folio-reader .rd-line>label{flex-basis:100%}
+}

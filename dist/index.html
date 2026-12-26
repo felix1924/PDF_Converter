@@ -1,5 +1,6 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#191a2c"><title>Folio · Bundle converter</title><link rel="icon" href="./assets/mark.svg"><link rel="stylesheet" href="./style.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#191a2c"><title>Folio · Bundle converter</title><link rel="icon" href="./assets/mark.svg"><link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./reader.css"><link rel="stylesheet" href="./matter.css"><link rel="stylesheet" href="./compare.css"></head>
 <body><div class="layout">
 <aside class="sidebar"><a class="brand" href="#converter"><img src="./assets/mark.svg" alt="">Folio</a>
 <div class="nav-label">Workspace</div><nav aria-label="Workspace"><button class="nav active" data-view="converter"><i data-icon="convert"></i><span>Converter</span></button><button class="nav" data-view="history"><i data-icon="history"></i><span>Session history</span></button></nav>
@@ -37,6 +38,9 @@
   <p id="docscope"></p>
   <div class="doccolumns">
     <div class="docchoose">
+      <div id="docmatter"></div>
+      <div id="doccompare"></div>
+      <div id="doclocator"></div>
       <div class="docmodes"><button id="docbrowse" aria-pressed="true">Documents &amp; pages</button><button id="docsearch" aria-pressed="false">Search text</button></div>
       <div id="docpick" class="docgroup">
         <div class="docbar"><input id="docquery" type="search" aria-label="Filter documents" placeholder="Filter titles, groups or IDs"><select id="doctype" aria-label="Category"></select></div>
@@ -47,11 +51,12 @@
       </div>
       <div id="doctopic" class="docgroup" hidden>
         <label for="docterms">Phrase or Folio Search request</label>
-        <textarea id="docterms" rows="4" maxlength="4096" spellcheck="false" placeholder='e.g. "retention" OR "保留金"'></textarea>
+        <textarea id="docterms" rows="2" maxlength="4096" spellcheck="false" placeholder='e.g. "retention" OR "保留金"'></textarea>
         <div class="docbar"><label for="doccontext">Pages either side, within section</label><input type="number" id="doccontext" min="0" max="10" value="1"></div>
         <label><input type="checkbox" id="docreadings" checked> Include unverified recovery readings</label>
         <small>Searches all sections. A title match selects the start page. Pasted options can set context or turn readings off. Check nearby pages if the section boundary is uncertain.</small>
         <div id="dochits" aria-live="polite"></div>
+        <div id="docreader"></div>
       </div>
     </div>
     <aside class="docgroup docsend" aria-label="Handover">
@@ -62,13 +67,24 @@
       <small class="limithelp">Leave blank for one file. Enter 10000 for smaller parts.</small>
       <div id="docstatus" role="status"></div>
       <small id="docestimate"></small>
+      <label id="docprivacy" hidden><input type="checkbox" id="docwithhold"> <span id="docprivatehint"></span></label>
       <details id="docdetails"><summary>Review page ranges</summary><small id="docranges"></small></details>
       <select id="docpart" aria-label="Part to download" hidden></select>
+      <div id="docpreflight" hidden>
+        <div id="docflags" role="status"></div>
+        <details id="docchecklist"><summary>Before sharing</summary><div id="docchecks"></div></details>
+        <button id="docpreview">Preview text before download</button>
+      </div>
       <button id="docexport" class="primary" disabled>Download selected .md</button>
       <button id="docsent" hidden>Mark as sent</button>
       <div id="docpictures"><button id="docimages" disabled>Download P1 images</button><small id="docimageinfo"></small></div>
       <small id="docerror" role="alert"></small>
     </aside>
   </div>
+</dialog>
+<dialog id="docinspect" aria-labelledby="docinspecttitle">
+  <div class="dialoghead"><h2 id="docinspecttitle"></h2><button class="iconbtn" id="docback" aria-label="Close preview"><i data-icon="x"></i></button></div>
+  <div id="docinspectswitch"></div>
+  <div id="docinspectbody"></div>
 </dialog>
 <script src="./vendor/fflate.js"></script><script src="./vendor/ocr/tesseract.min.js"></script><script type="module" src="./app.js"></script></body></html>

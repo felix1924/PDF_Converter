@@ -9,9 +9,11 @@ import json
 from pathlib import Path
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
+from . import __version__
 from .budget import plan
 from .documents import Catalogue, _page_set, _ranges
 from .outputs import free_path, new_output
+from .preflight import preflight
 from .source_pages import extract_images, read_member, require_checksums, select_images
 from .topic_search import search
 
@@ -64,6 +66,7 @@ class Bundle:
 
     def listing(self):
         return {**self.book.summary(), "index": self.book.index(), "key": self.key,
+                "workspace": 1, "version": __version__,
                 "archive": self.candidates is not None, "hashed": self.has_hashes}
 
     def check_key(self, key):
@@ -75,12 +78,33 @@ class Bundle:
         book = self.book
         chosen = set()
         found = None
+        review = {}
+        if "review_hits" in fields and type(fields["review_hits"]) is not bool:
+            raise ValueError("Invalid search selection.")
+        if fields.get("review_hits") and ("query" not in fields or any(
+                fields.get(k) for k in ("ids", "categories", "pages"))):
+            raise ValueError("Review search results separately from manual selections.")
+        if not fields.get("review_hits") and ("exclude_hits" in fields or "hit_context" in fields):
+            raise ValueError("Reopen search results to adjust the selection.")
         if "query" in fields:
             found = search(book, fields["query"], context=fields.get("context", 1),
                            candidates=self.candidates, include_candidates=fields.get("include_candidates", True))
-            chosen.update(found.pages)
+            if fields.get("review_hits"):
+                from .reader import prepare_hits
+                chosen, review = prepare_hits(book, found, fields)
+            else:
+                chosen.update(found.pages)
         if found is None or any(fields.get(k) for k in ("ids", "categories", "pages")):
             chosen.update(book.select(fields.get("ids", []), fields.get("categories", []), fields.get("pages", "")))
+        if type(fields.get("skip_instructions", False)) is not bool:
+            raise ValueError("Invalid instruction filter.")
+        withheld = set()
+        if fields.get("skip_instructions"):
+            withheld = chosen & book.instruction_pages
+            chosen -= withheld
+            if review:
+                review["review"]["pages"] = _ranges(chosen)
+                review["review"]["context"] = _ranges(chosen - found.hits)
         sent = set()
         if "receipt" in fields:
             receipt = fields["receipt"]
@@ -91,11 +115,17 @@ class Bundle:
         omitted = sent & chosen
         remaining = chosen - omitted
         # An image request is independent of what text was previously sent.
-        result = {"selected": _ranges(chosen), "count": len(chosen),
+        result = {**review, "selected": _ranges(chosen), "count": len(chosen),
                   "omitted": _ranges(omitted), "remaining": _ranges(remaining),
                   "images": select_images(book, chosen).summary(),
                   "search": found.summary() if found is not None else None,
                   "budget": None, "texts": []}
+        if withheld:
+            result["withheld"] = _ranges(withheld)
+        if fields.get("preflight"):
+            # Local inspection only. Never append the checklist, private
+            # review notes or other page bodies to a download.
+            result["checks"] = preflight(book, chosen)
         if remaining and not images_only:
             def note(subset):
                 items = []

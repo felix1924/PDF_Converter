@@ -111,6 +111,7 @@ class HandoverTests(unittest.TestCase):
             try:
                 with patch("pymupdf.open", side_effect=AssertionError("Preview opened a PDF")):
                     data = post({"action": "list"}, original)
+                    self.assertEqual(data["workspace"], 1)
                     self.assertTrue(data["hashed"])
                     key = data["key"]
                     self.assertEqual(post({"action": "list", "job": "test"})["key"], key)
@@ -119,6 +120,20 @@ class HandoverTests(unittest.TestCase):
                     self.assertEqual(result["search"]["candidate_only"], "1")
                     self.assertEqual(post({**search, "job": "test"}), result)
                     self.assertNotIn("Second entry", result["texts"][0])
+                    review = post({**search, **data["source"], "review_hits": True, "preflight": True})
+                    self.assertEqual(review["texts"], result["texts"])
+                    self.assertEqual(review["checks"]["p1"], "1")
+                    self.assertEqual(review["review"]["rows"][0]["label"], "A-8")
+                    page = {"action": "read", "key": key, "label": "A-9"}
+                    self.assertEqual(post({**page, **data["source"]})["page"], 2)
+                    self.assertIn("Second entry", post({**page, "job": "test"})["body"])
+                    post({**page, "key": "stale", **data["source"]}, status=400)
+                    earlier = data["source"]["transcript"].replace("Second entry", "Old text")
+                    compare = {"action": "compare", "key": key, "previous": {"transcript": earlier}}
+                    for source in (data["source"], {"job": "test"}):
+                        self.assertEqual(post({**source, **compare})["pages"], "2")
+                        post({**source, **compare, "previous": {"job": "test"}}, status=400)
+                        post({**source, **compare, "key": "stale"}, status=400)
                     changed = {**search, **data["source"], "candidates": "another index"}
                     post(changed, status=400)
                 extract = {"action": "images", "pages": "1-2", "key": key}

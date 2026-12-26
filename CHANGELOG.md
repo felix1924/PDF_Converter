@@ -6,6 +6,36 @@ This changelog documents architectural changes, implementation details, verified
 
 ---
 
+## [0.27.0] — 2026-12-24 — Handover checks
+
+- Preview the exact Markdown before downloading a part or all parts. Report unreadable pages, outstanding checks, gaps, identical text, previous deliveries and the broader scope of separate images.
+- Flag possible client instructions by category and heading. Offer a common exclusion for selected text and images. Keep the checklist local and out of the token budget.
+- Protect new file loads from delayed dialog close events. Require the matching local companion for the new picker.
+
+## [0.26.0] — 2026-12-24 — Case work records
+
+- Track reviewed and pending pages independently of sent text. Support opt-in browser persistence and version-checked JSON backup and restore of issue names, page references and chat receipts.
+
+## [0.25.0] — 2026-12-24 — Compare editions
+
+- Compare two saved transcripts or ZIPs. Separate changed and added text from moved pages, old-only pages, metadata and unreadable material. Offer the changed current pages and a separate excerpt report.
+
+## [0.24.0] — 2026-12-24 — Choose by task
+
+- Add six local task presets with short bilingual prompts, missing-category notices and a witness title filter. Review proposed ranges before applying them.
+
+## [0.23.0] — 2026-12-24 — Issue folders
+
+- Organise page references by dispute and role. Reuse a group or the entire issue without copying case text into a folder.
+
+## [0.22.0] — 2026-12-24 — Page lookup and references
+
+- Look up physical pages or PDF labels, disambiguate repeats and copy source references. Include clear paragraph markers on matching lines and preserve provisional and image warnings.
+
+## [0.21.0] — 2026-12-24 — Read and refine search results
+
+- Read matching lines, adjacent pages and saved P1 images locally. Adjust context per hit and keep deselected hits out of overlapping context. Reviewing nearby pages leaves the selection intact.
+
 ## [0.20.0] — 2026-12-24 — Traditional Chinese interface
 
 - Default to Hong Kong Traditional Chinese and remember the English or Chinese interface choice locally. Translate the controls, guide, progress, review prompts and handover workflow while preserving document text and OCR settings.

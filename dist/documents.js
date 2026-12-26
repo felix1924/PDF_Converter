@@ -1,5 +1,10 @@
 // Requests, including handover files, go only to the local companion.
 import {zh,t,problem,pageSpec} from './locale.js';
+import {createReader,createLocator} from './reader.js';
+import {createMatter} from './matter.js';
+import {createCompare} from './compare.js';
+import {showChecks} from './preflight.js';
+import {inspection} from './inspect.js';
 export const isLocalServer=base=>/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(base);
 
 export function selectionFor(book,checked,value){
@@ -22,7 +27,8 @@ export function selectionFor(book,checked,value){
   return {ids:[...ids],pages:ranges.join(','),count:pages.size};
 }
 
-// Keep only page ranges per conversation and exact input in this tab.
+// Keep only page ranges per conversation for this exact input in this tab.
+// The case log may explicitly archive/restore snapshots for the same edition.
 // A download alone never changes the delivery record.
 export function mergePages(total,...specs){
   const numbers=new Set();
@@ -46,12 +52,15 @@ export function mergePages(total,...specs){
 export function conversations(book,storage){
   const key='folio.sent.v1.'+book.key;
   let active=0, chats=[''], persistent=true;
+  function load(prev){
+    if(!prev||!Array.isArray(prev.chats)||!Number.isInteger(prev.active)||prev.active<0||
+      prev.active>=prev.chats.length||prev.chats.some(v=>typeof v!=='string'))throw Error('Invalid chat record.');
+    chats=prev.chats.map(v=>mergePages(book.pages,v));
+    active=prev.active;
+  }
   try{
     const prev=JSON.parse(storage.getItem(key));
-    if(prev&&Array.isArray(prev.chats)&&Number.isInteger(prev.active)&&prev.active>=0&&prev.active<prev.chats.length){
-      chats=prev.chats.map(v=>mergePages(book.pages,v));
-      active=prev.active;
-    }
+    if(prev)load(prev);
   }catch{persistent=false}
   function save(){
     try{storage.setItem(key,JSON.stringify({active,chats}))}catch{persistent=false}
@@ -61,6 +70,8 @@ export function conversations(book,storage){
     get active(){return active},
     get sent(){return chats[active]},
     get persistent(){return persistent},
+    snapshot(){return {active,chats:chats.slice()}},
+    restore(value){load(value);save()},
     add(){active=chats.push('')-1;save()},
     switchTo(i){if(Number.isInteger(i)&&i>=0&&i<chats.length){active=i;save()}},
     confirm(spec){chats[active]=mergePages(book.pages,chats[active],spec);save()}
@@ -74,8 +85,9 @@ export function documentPicker(getBase,download,report){
   const terms=$('docterms'),context=$('doccontext'),include=$('docreadings'),limit=$('doclimit');
   const part=$('docpart'),sent=$('docsent'),images=$('docimages'),chat=$('docchat'),repeat=$('docinclude');
   const error=$('docerror'),estimate=$('docestimate'),opener=$('opentranscript');
+  const withhold=$('docwithhold');
   const format=n=>n.toLocaleString('en-US');
-  let active=null;
+  let active=null,opened=null;
 
   async function open(name,source,archive=null){
     const base=getBase();
@@ -91,9 +103,9 @@ export function documentPicker(getBase,download,report){
     opener.textContent=t('Opening locally…');
     opener.disabled=true;
     try{
-      async function request(action,fields={},cancel=signal){
-        const raw=archive&&action!=='prepare';
-        const body=raw?new Blob([JSON.stringify({action,...fields})+'\n',archive],{type:'application/octet-stream'}):
+      async function request(action,fields={},cancel=signal,file=archive){
+        const raw=file&&(action==='list'||action==='images');
+        const body=raw?new Blob([JSON.stringify({action,...fields})+'\n',file],{type:'application/octet-stream'}):
           JSON.stringify({...source,action,...fields});
         const r=await fetch(base+'/api/documents'+(raw?'/archive':''),{
           method:'POST',signal:cancel,redirect:'error',cache:'no-store',body,
@@ -105,14 +117,32 @@ export function documentPicker(getBase,download,report){
       }
       const book=await request('list');
       if(signal.aborted)return;
+      // An older running Python process can serve the new static assets while
+      // ignoring the new exclusion fields. Never offer an unfiltered export.
+      if(book.workspace!==1)throw Error('Restart Folio to use the updated document picker.');
       if(book.source){source=book.source;delete book.source}
       let storage;
       try{storage=window.sessionStorage}catch{}
       const records=conversations(book,storage);
       const checked=new Set();
       let byTopic=false,current=null,timer,preview,loadingPDF=false;
-      signal.addEventListener('abort',()=>{clearTimeout(timer);preview?.abort()},{once:true});
-      $('docsource').textContent=name+' · '+book.pages+(zh?' 頁':' pages');
+      const notify=message=>{if(!signal.aborted)error.textContent=message};
+      const inspect=inspection({on,signal,request,book});
+      const common={book,on,request,save,notify,showImage:inspect.showImage};
+      const reader=createReader({...common,root:$('docreader'),update});
+      createLocator({...common,root:$('doclocator'),choose});
+      const matter=createMatter({...common,root:$('docmatter'),choose,selection:()=>current,records,
+        onRestore:()=>{showChats();update()},onReview:review});
+      async function compareFile(file){
+        const previous=/\.zip$/i.test(file.name)?
+          (await request('list',{},signal,file)).source:{transcript:await file.text()};
+        return request('compare',{key:book.key,previous});
+      }
+      createCompare({...common,root:$('doccompare'),choose,compareFile});
+      signal.addEventListener('abort',()=>{
+        clearTimeout(timer);preview?.abort();reader.clear();matter.dispose();
+      },{once:true});
+      $('docsource').textContent=name+' · '+book.pages+(zh?' 頁':' pages')+' · Folio v'+book.version;
       $('docscope').textContent=zh?'只下載到電腦，不會自動交給 AI。請先核對頁碼。'+(!book.archive?'如要查補讀紀錄或下載原圖，請開啟交接包。':
         book.hashed?'已比對交接包內的文字檔。抽取圖片時會再核對圖冊。':'這是舊版交接包，可比對頁碼和頁腳，未能逐檔核實版本。'):
         'Check inferred ranges before sharing. '+(!book.archive?
@@ -120,9 +150,9 @@ export function documentPicker(getBase,download,report){
         book.hashed?'ZIP text checked. Image parts are checked when requested.':
         'Older ZIP. Page references can be checked, but individual file checksums are unavailable.');
       filter.value=manual.value=terms.value=limit.value='';
-      repeat.checked=false;context.value='1';
+      repeat.checked=withhold.checked=false;context.value='1';
       include.disabled=!book.archive;include.checked=book.archive;
-      $('docdetails').open=false;
+      $('docdetails').open=$('docchecklist').open=false;
       type.replaceChildren(new Option(t('All categories'),''));
       for(const [key,label] of Object.entries(book.categories)){
         const count=book.documents.filter(d=>d.category===key).length;
@@ -134,6 +164,7 @@ export function documentPicker(getBase,download,report){
         const details=document.createElement('span'),title=document.createElement('b'),meta=document.createElement('small');
         title.textContent=d.id+'  '+d.title;
         meta.textContent=[book.categories[d.category],d.basis,d.group,
+          d.possible_instructions&&d.category!=='instructions'?(zh?'可能包含當事人指示':'Possible client instructions'):'',
           d.p1?(zh?d.p1+' 頁須看原圖':'P1 × '+d.p1):'',
           d.unreadable?d.unreadable+(zh?' 頁沒有文字':' without text'):''].filter(Boolean).join(' · ');
         const span=document.createElement('strong');
@@ -158,27 +189,37 @@ export function documentPicker(getBase,download,report){
         chat.replaceChildren(...Array.from({length:records.count},(_,i)=>new Option((zh?'對話 ':'Chat ')+(i+1),String(i))));
         chat.value=String(records.active);
         const count=selectionFor(book,[],records.sent).count;
-        $('doctracking').textContent=zh?(count?`已交給 AI ${count} 頁。`:'暫未記錄已交的頁面。')+(records.persistent?'紀錄只保留在本分頁。':'關閉視窗後紀錄會消失。')+'換對話時，請按「新對話」。':
-          count+' marked sent · '+(records.persistent?'this tab only':'this dialog only')+
+        $('doctracking').textContent=zh?(count?`已交給 AI ${count} 頁。`:'暫未記錄已交的頁面。')+(matter.tracked()?'已啟用本機紀錄。':records.persistent?'紀錄只保留在本分頁。':'關閉視窗後紀錄會消失。')+'換對話時，請按「新對話」。':
+          count+' marked sent · '+(matter.tracked()?'local records enabled':records.persistent?'this tab only':'this dialog only')+
           '. Start a new chat when context changes.';
         $('docrepeat').hidden=!count;
         repeat.checked=false;
       }
+      function review(){
+        showChecks(current,part.hidden?'all':part.value,records.sent,matter.review(),book.archive);
+        const risk=current?.withheld||current?.checks?.instructions;
+        $('docprivacy').hidden=!risk&&!withhold.checked;
+        $('docprivatehint').textContent=(zh?'文字及原圖略去疑似當事人指示頁':'Skip possible client instructions in text and images')+
+          (risk?'\n'+(withhold.checked?(zh?'已略去 ':'Withheld '):'')+'PDF '+risk:'');
+      }
       function partLabel(){
         sent.hidden=true;
+        review();
         const multi=current?.texts.length>1;
         submit.textContent=!multi?t('Download selected .md'):zh?(part.value==='all'?'一併下載全部文字稿':'下載第 '+part.value+' 份文字稿'):
           part.value==='all'?'Download all parts .zip':'Download part '+part.value+' .md';
       }
       function showResult(result){
         current=result;
+        matter.refresh(result);
         const {budget,images:refs,search}=result;
         if(search){
-          const info=zh?[`找到 ${search.hits} 頁，連前後文共 ${search.count} 頁`,
+          reader.render(result);
+          const info=zh?[`找到 ${search.hits} 頁，實選連前後文共 ${result.count} 頁`,
             search.body&&'正文 · '+search.body,search.titles&&'標題或書籤 · '+search.titles,
             search.scanned?(search.candidates&&search.candidates!==search.candidate_only&&'未核實的補讀文字 · '+search.candidates):'沒有搜尋補讀紀錄',
             search.candidate_only&&'只在補讀紀錄找到，須看原圖 · '+search.candidate_only]:
-            [search.hits+' matched · '+search.count+' pages with context',
+            [search.hits+' matched · '+result.count+' selected with context',
             search.body&&'Page text · '+search.body,search.titles&&'Section titles · '+search.titles,
             search.scanned?(search.candidates&&search.candidates!==search.candidate_only&&'Unverified readings · '+search.candidates):'Recovery readings not searched',
             search.candidate_only&&'Only in unverified readings · '+search.candidate_only];
@@ -202,8 +243,9 @@ export function documentPicker(getBase,download,report){
           (refs.missing_count?'\nNo image for '+refs.missing_count+' pages · '+
             (refs.missing.length<=62?'PDF '+refs.missing:'see page ranges above'):'');
         if(!budget){
-          status.textContent=zh?(result.count?'所選頁面已全部交過。':'找不到相符的文字，請試用其他字詞。'):
-            result.count?'All selected text already sent':'No matches';
+          status.textContent=zh?(result.count?'所選頁面已全部交過。':result.withheld?'已按選項略去全部所選頁。':search?.hits?'尚未選取命中頁。':'找不到相符的文字，請試用其他字詞。'):
+            result.count?'All selected text already sent':result.withheld?'All selected pages withheld':search?.hits?'No matches selected':'No matches';
+          review();
           return;
         }
         status.textContent=zh?`今次選取 ${budget.pages} 頁 · ${budget.estimated?'約 ':''}${format(budget.tokens)} tokens`:
@@ -230,18 +272,19 @@ export function documentPicker(getBase,download,report){
       }
       function update(){
         current=null;
+        matter.refresh(null);
         clearTimeout(timer);preview?.abort();
         submit.disabled=images.disabled=true;
         part.hidden=sent.hidden=$('docdetails').hidden=true;
         estimate.textContent=error.textContent=$('dochits').textContent=$('docimageinfo').textContent='';
         images.textContent=t('Download P1 images');
         partLabel();
-        const fields={key:book.key};
+        const fields={key:book.key,preflight:true,skip_instructions:withhold.checked};
         try{
           if(byTopic){
             if(!terms.value.trim()){status.textContent=zh?'請輸入搜尋字詞':'Enter a search phrase';return}
             if(!context.value||!context.validity.valid)throw Error('Use 0–10 context pages.');
-            Object.assign(fields,{query:terms.value,context:Number(context.value),include_candidates:include.checked});
+            Object.assign(fields,{query:terms.value,context:Number(context.value),include_candidates:include.checked},reader.fields());
           }else{
             const pick=selectionFor(book,checked,manual.value);
             if(!pick.count){status.textContent=zh?'請選擇文件或輸入頁碼':'Choose documents or pages';return}
@@ -256,20 +299,32 @@ export function documentPicker(getBase,download,report){
         timer=setTimeout(async()=>{
           try{
             const result=await request('prepare',fields,task.signal);
+            if(!result.checks||(fields.review_hits&&!result.review)){
+              throw Error('Restart Folio to use the updated document picker.');
+            }
             if(!task.signal.aborted)showResult(result);
           }catch(e){if(!task.signal.aborted)status.textContent=problem(e.message)}
         },280);
       }
-      function mode(topic){
+      function choose(pages){
+        if(signal.aborted)return;
+        const pick=selectionFor(book,[],pages);
+        if(!pick.count||pick.ids.length)throw Error('Check the ID or page range.');
+        checked.clear();
+        manual.value=pick.pages;
+        filterRows();mode(false,false);
+      }
+      function mode(topic,focus=true){
         byTopic=topic;
         $('docbrowse').setAttribute('aria-pressed',String(!topic));
         $('docsearch').setAttribute('aria-pressed',String(topic));
         $('docpick').hidden=topic;$('doctopic').hidden=!topic;
-        update();(topic?terms:filter).focus();
+        update();if(focus)(topic?terms:filter).focus();
       }
       click('docbrowse',()=>mode(false));
       click('docsearch',()=>mode(true));
       on(terms,'input',()=>{
+        reader.reset();
         // Reflect valid pasted options in the controls. The server still
         // validates the entire request, including duplicate or invalid lines.
         const ctx=terms.value.match(/^[ \t]*Context[ \t]*:[ \t]*(10|\d)[ \t]*$/im);
@@ -278,25 +333,30 @@ export function documentPicker(getBase,download,report){
         update();
       });
       on(context,'input',()=>{
+        reader.reset(true);
         if(context.value&&context.validity.valid)terms.value=terms.value.replace(
           /^[ \t]*Context[ \t]*:[ \t]*(10|\d)[ \t]*$/im,'Context: '+context.value);
         update();
       });
       on(include,'change',()=>{
+        reader.reset();
         terms.value=terms.value.replace(/^[ \t]*Include recovery candidates[ \t]*:[ \t]*(yes|no)[ \t]*$/im,
           'Include recovery candidates: '+(include.checked?'Yes':'No'));
         update();
       });
       for(const el of [manual,limit])on(el,'input',update);
       on(repeat,'change',update);
+      on(withhold,'change',update);
       on(part,'change',partLabel);
-      on(chat,'change',()=>{records.switchTo(Number(chat.value));showChats();update()});
-      click('docnew',()=>{records.add();showChats();update()});
+      function changedChat(){matter.saveRecords();showChats();update()}
+      on(chat,'change',()=>{records.switchTo(Number(chat.value));changedChat()});
+      click('docnew',()=>{records.add();changedChat()});
       on(filter,'input',()=>{list.scrollTop=0;filterRows()});
       on(type,'change',()=>{list.scrollTop=0;filterRows()});
       click('docall',()=>{for(const r of rows)if(!r.label.hidden)checked.add(r.d.id);filterRows();update()});
       click('docclear',()=>{checked.clear();manual.value='';filterRows();update()});
       click('docindex',()=>save(book.index,'Document index.md'));
+      click('docpreview',()=>{if(current?.texts.length)inspect.text(current,part.value)});
       click('docexport',()=>{
         const {texts}=current;
         const i=Number(part.value)-1;
@@ -313,7 +373,7 @@ export function documentPicker(getBase,download,report){
       });
       click('docsent',()=>{
         const ranges=part.value==='all'?current.remaining:current.budget.parts[Number(part.value)-1].ranges;
-        records.confirm(ranges);showChats();update();
+        records.confirm(ranges);changedChat();
       });
       click('docimages',async()=>{
         const selection=current;
@@ -331,7 +391,7 @@ export function documentPicker(getBase,download,report){
         }
       });
       filterRows();showChats();
-      dialog.showModal();dialog.scrollTop=list.scrollTop=0;mode(false);
+      dialog.showModal();opened=controller;dialog.scrollTop=list.scrollTop=0;mode(false);
     }catch(e){if(!signal.aborted){controller.abort();report(e.message)}}
     finally{
       if(active===controller){opener.textContent=t('Open AI transcript or ZIP');opener.disabled=false}
@@ -339,8 +399,14 @@ export function documentPicker(getBase,download,report){
   }
   $('docclose').onclick=()=>dialog.close();
   dialog.onclose=()=>{
-    active?.abort();active=null;
-    for(const id of ['docsource','dochits','docranges','docpart','doclist','docstatus','docerror','docestimate','docimageinfo'])$(id).replaceChildren();
+    // Native close events can arrive after the next file has begun loading.
+    // Never cancel the new file or clear a picker already showing it.
+    if(dialog.open)return;
+    opened?.abort();
+    if(active===opened)active=null;
+    opened=null;
+    for(const id of ['docsource','dochits','docranges','docpart','doclist','docstatus','docerror','docestimate','docimageinfo',
+      'docmatter','doccompare','doclocator','docreader','docchecks','docflags','doctracking','docprivatehint'])$(id).replaceChildren();
     filter.value=manual.value=terms.value='';
   };
   opener.onclick=()=>file.click();

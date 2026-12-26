@@ -9,6 +9,22 @@
 3. **選取文件交給 AI**　已有交接包可直接開啟，毋須重新辨認。可以輸入「第 3 至 5 頁、8」，或按「搜尋全卷」輸入「保留金 或 retention」。用「下載文件索引」先問 AI 需要哪些文件，也可以節省用量。
 4. **交付前核對**　查看所選頁碼，再下載文字稿。Folio 不會替你傳送。實際交給 AI 後才標記為已交。換對話時請按「新對話」。引用前請核對相關原圖，尤其是金額、日期、刪改及手寫內容。
 
+### v0.27 律師閱卷
+
+已有完整謄本或交接包，可按「開啟謄本或交接包」。建議選 ZIP，這樣才有補讀資料及已儲存的原頁圖片。舊版正在運行的話，先結束舊程式，再雙擊 `start_folio_gpu.bat` 及重新整理網頁。選頁視窗頂部會顯示 Folio 版本。
+
+| 想做的事 | 操作 |
+|---|---|
+| 快速了解新案、準備開案或盤問、核對工程款項、準備刑事審訊、研究爭議 | 在「按工作選頁」選擇工作。先看建議範圍及缺少的類別，再決定是否改選建議頁面。可另行複製提示詞。證人姓名只查標題及組別，另請搜尋正文。 |
+| 只查某項金額 | 在「搜尋全卷」輸入金額，把前後頁數設為 0。按需要只為跨頁表格加回前後頁。展開謄本閱讀不會額外選頁，取消勾選的命中頁也不會隨前後文加入。 |
+| 查出處 | 用「按卷內頁標籤或 PDF 頁碼閱卷」或在搜尋結果按「複製出處」。標籤重複時按 PDF 頁碼選擇。段號只在命中行有清楚標示時附上。引用前核對紙本頁碼及段落。 |
+| 整理某項爭議 | 在「爭議文件夾」建立名稱，把已選頁按雙方說法、證供、同期文件等分類。可以隨時改選整個爭議或其中一類。儲存的是頁碼，重新選取時不會重建原來的搜尋或補讀摘錄。 |
+| 下次繼續 | 在「工作紀錄」標記已核對或待核頁面。關閉視窗前選擇在此瀏覽器記住，或匯出紀錄。備份含文件夾名稱及頁碼，請妥善保管。換版本或由 ZIP 改用單獨謄本時，紀錄不會自動沿用。 |
+| 比較修訂本 | 先開新版，再按「比較兩個版本」選舊版。可改選本版新增或有變的可讀正文。舊版刪去的內容、無法辨認的頁面及標籤變化須另查差異摘要。文字相同的頁面仍可能有不同簽名或手寫批註。 |
+| 交給 AI | 先看「交付前覆核」，再按「預覽今次下載的文字」。可剔除標為疑似當事人指示的頁面，文字及另存圖片會一併略過。文件分類只供參考，請自行查核未被標示的保密資料。圖片另行下載，範圍可能比所選文字分冊大。 |
+
+所有選頁、用量計算及比較均在本機進行，毋須重新辨認原卷。補讀文字只供定位。沒有搜尋結果，仍須考慮未能辨認的頁面、手寫內容及其他用詞。
+
 ## Overview
 
 Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles into:
@@ -18,7 +34,7 @@ Folio turns large bilingual (English & Traditional Chinese) scanned PDF bundles 
 
 Everything runs **100% privately on your PC**—no files are uploaded to the cloud.
 
-## Automatic AI handover in 0.20.0
+## Automatic AI handover in 0.27.0
 
 Use **English** at the top right to follow the English labels below. **繁體中文** switches back. The browser remembers the interface preference when local storage is available. The OCR language choices are independent.
 
@@ -71,9 +87,18 @@ Folio searches page text and section titles, including parent bookmarks. A match
 
 With the ZIP open, Folio also searches saved alternative readings in **04 Verification index.md**. Clear **Include unverified recovery readings** to exclude them. A pasted request cannot override that opt-out. The exported notes separate candidate hits from page text and show up to three short candidate lines per part. Verify these against the image. A search can miss untranscribed text, synonyms and OCR errors.
 
+The search cards show a local excerpt or a separate recovery warning. Adjust context per match and deselect unwanted pages. Explicit exclusions win even inside another match's context. Changing the global context resets individual widths but keeps exclusions. Changing the search terms or recovery setting starts a fresh selection. **Read by bundle label or PDF page** and **Copy reference** use the saved PDF labels. Repeated labels require a choice. A paragraph number is included only for a clear marker on the matching line in supported document types. Inspect the original before citing.
+
+### Case work and handover checks
+
+- **Choose by task** suggests sections using the catalogue and provides a short optional prompt. Missing categories are shown. The cross-examination filter checks titles, groups and document IDs. Review the proposed pages before replacing the selection. **Issue folders** group physical page references by issue and role. Reselecting a group uses its pages without re-running the search.
+- **Work record** keeps reviewed and pending marks separate from delivery. Folders and marks last until closing the picker by default. To resume later, enable local storage for this edition or export the JSON record (up to 2 MiB). It includes folder names, page marks, references, edition key and chat receipts. Use only a private browser profile. Device, browser profile or local address changes can hide saved browser data. Import requires the same transcript and recovery index. Confirm that the AI chat still has the earlier pages before relying on a saved receipt.
+- **Compare editions** starts with the current file. Choose the earlier complete transcript or ZIP. The two transcripts can contain up to 40,000 pages combined and the comparison request must fit 256 MiB of JSON. The default pick includes new or changed readable text in the current edition. The separate difference report can contain sensitive excerpts from both editions, including old-only material. It omits excerpts for pairs flagged as possible client instructions. Check ambiguous matches, repeated pages, missing text and changes to labels separately. Visual content and individual recovery entries are outside the text comparison.
+- **Before sharing** checks the chosen text part, outstanding image checks, missing text, repeat deliveries, identical page text and gaps in context. Identical text never causes an automatic deletion. **Preview text before download** shows the prepared Markdown. The optional instruction filter applies to the selected text and separate images while the picker remains open. Task suggestions omit flagged instructions. These checks use categories and headings and can miss confidential material. Inspect the selection, index and any separate reports yourself.
+
 ### Send only new pages and control the text budget
 
-- **Chat 1** starts empty. After actually supplying a download to the intended recipient, click **Mark downloaded text as sent** or **Mark all parts as sent**. Folio tracks page ranges for that exact transcript and recovery index in this browser tab. It cannot see the recipient's conversation. Downloads alone change nothing. If session storage is unavailable, the record lasts only until the dialog closes.
+- **Chat 1** starts empty for a new edition. After actually supplying a download to the intended recipient, click **Mark downloaded text as sent** or **Mark all parts as sent**. Folio tracks page ranges for that exact transcript and recovery index in this browser tab by default. It cannot see the recipient's conversation. Downloads alone change nothing. If session storage is unavailable, use the optional work record to retain the information.
 - Already sent pages are omitted from later text downloads in the same chat. Select **Include previously sent text** for a fresh copy or a new search note on those pages. Use **New chat** when the recipient or context changes. Reopen a previous record with the chat selector. No case text or search terms are written to the chat record.
 - Leave **Tokens per part** empty for one Markdown file or enter a positive limit such as 10000. Folio counts the final text, including headings, warnings and search notes. It prefers section boundaries, splits long documents between pages and flags a single over-budget page intact. Download all parts in a ZIP or select one part at a time. Check the ranges again after marking a part sent, as the remaining pages are regrouped.
 - The optional `tiktoken` package and a locally cached, checksum-verified `o200k_base` vocabulary enable exact ordinary-text counts for that encoding. Folio checks `TIKTOKEN_CACHE_DIR` or `DATA_GYM_CACHE_DIR` when configured. Otherwise it checks `~/.folio/tokenizer-cache`, the default temporary `data-gym-cache` and `local-review/tokenizer-cache`. Without a usable cache it displays a conservative UTF-8 byte estimate. It never downloads a vocabulary. Allow separately for images, conversation history, instructions, replies and other tokenizers.
@@ -232,6 +257,7 @@ C:\PaddleOCR\.venv\Scripts\python.exe -m backend.runner input.pdf output_dir --s
 
 # Run automated unit tests (uses only fictional samples)
 C:\PaddleOCR\.venv\Scripts\python.exe -m unittest discover -s tests -v
+Get-ChildItem -LiteralPath tests -Filter '*.mjs' | ForEach-Object { node $_.FullName }
 ```
 
 Use `--pages 1,10,13,83` with `--mode vlm` to test or selectively reprocess specific pages, `--mode hybrid` for Balanced mode, or `--mode fast` for Fast Draft mode.

@@ -1,0 +1,11 @@
+.edition-compare{font-size:.88rem;overflow-wrap:anywhere}
+.edition-compare>summary{cursor:pointer;font-weight:600;line-height:1.55;color:#5032b1}
+.edition-compare button{font-size:.84rem;padding:7px 10px;max-width:100%}
+.edition-compare>.docgroup{margin-top:10px}
+.edition-compare .docgroup[hidden],.edition-compare section:empty{display:none}
+.edition-compare section{max-height:32dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:8px}
+.edition-compare section>*{padding:9px 10px;line-height:1.55}
+.edition-compare section>*+*{border-top:1px solid var(--line)}
+.edition-compare section details[open]{background:#faf9ff}
+.edition-compare section small{display:block;margin-top:7px;white-space:pre-wrap}
+.edition-compare .docgroup>button{justify-self:start}

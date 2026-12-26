@@ -663,6 +663,20 @@ def make_handler(manager: JobManager, dist_dir: Path):
             action = data.get("action")
             if action == "list":
                 self._send_json(bundle.listing())
+            elif action == "read":
+                from .reader import read_page
+                bundle.check_key(data.get("key"))
+                self._send_json(read_page(bundle.book, data))
+            elif action == "compare":
+                from .compare import compare_versions
+                bundle.check_key(data.get("key"))
+                previous = data.get("previous")
+                if not isinstance(previous, dict):
+                    raise ValueError("Open the earlier handover or transcript.")
+                # Only text from a local transcript or a previously checked ZIP.
+                # A previous edition never supplies paths, jobs or receipts.
+                other = Bundle(previous.get("transcript"), previous.get("candidates"))
+                self._send_json(compare_versions(bundle, other))
             elif action == "prepare":
                 bundle.check_key(data.get("key"))
                 self._send_json(bundle.prepare(data))

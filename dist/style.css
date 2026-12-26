@@ -45,7 +45,7 @@ html[lang=zh-HK] .docsend .limithelp{margin-top:-5px}
   .local span{overflow:hidden;text-overflow:ellipsis}
   #uiLanguage .ic{display:none}
 }
-#documents{width:min(1040px,calc(100vw - 24px));max-height:92dvh}
+#documents{width:min(1160px,calc(100vw - 24px));max-height:94dvh;overscroll-behavior:contain}
 #documents[open]{display:flex;flex-direction:column;gap:12px}
 #documents .dialoghead,#docscope{margin:0}
 #documents .docbar{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
@@ -53,7 +53,7 @@ html[lang=zh-HK] .docsend .limithelp{margin-top:-5px}
 #docscope,#docstatus,#docmatches{font-size:.85rem;color:#59576c}
 #documents input:not([type=checkbox]),#documents textarea,#documents select{font:inherit;font-size:.9rem;background:white;color:inherit;padding:10px;border:1px solid #d9d7e4;border-radius:8px;min-width:0}
 #documents select{appearance:auto}
-#documents .doccolumns{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:20px;align-items:start}
+#documents .doccolumns{display:grid;grid-template-columns:minmax(0,1fr) minmax(310px,32%);gap:20px;align-items:start}
 .docchoose,.docgroup{display:grid;gap:11px;grid-template-columns:minmax(0,1fr);min-width:0}
 .docgroup>label,.docgroup .docbar label,.docgroup summary{font-size:.86rem;font-weight:600}
 .docgroup summary{cursor:pointer}
@@ -65,7 +65,26 @@ html[lang=zh-HK] .docsend .limithelp{margin-top:-5px}
 #docerror,#docestimate.warn{color:#92400e}
 #docchat{flex:1}#doclimit{width:125px}#doccontext{width:80px}
 #docpictures{display:grid;gap:6px;border-top:1px solid var(--line);padding-top:12px}
-#docterms{resize:vertical;min-height:95px}
+#docterms{resize:vertical;min-height:65px}
+#docpreflight{display:grid;gap:9px;border-top:1px solid var(--line);padding-top:10px}
+#docflags,#docchecks{font-size:.86rem;line-height:1.55;overflow-wrap:anywhere}
+#docflags{color:#844310;padding:8px 10px;border-radius:7px;background:#fff2d9}
+#docflags:empty,#docreader:empty{display:none}
+#docprivacy{cursor:pointer;line-height:1.55;color:#783c08;overflow-wrap:anywhere}
+#docprivatehint{white-space:pre-line}
+#docchecks{display:grid;gap:8px;margin-top:8px;max-height:30dvh;overflow-y:auto}
+#docchecks b,#docchecks span{display:block}
+#docchecks span{color:#58566c}
+#docinspect{width:min(960px,calc(100vw - 24px));max-height:94dvh;overscroll-behavior:contain}
+#docinspect[open]{display:flex;flex-direction:column;gap:10px}
+#docinspect .dialoghead{margin:0}
+#docinspectbody{overflow:auto;min-height:0;overscroll-behavior:contain}
+#docinspectbody canvas{display:block;max-width:100%;height:auto}
+#docinspectbody canvas.enlarged{max-width:none}
+#docinspectbody pre{font:inherit;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+#docinspectswitch{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:.86rem}
+#docinspectswitch select{max-width:100%}
+#docinspectswitch:empty{display:none}
 .docmodes{display:flex;gap:4px;background:#f3f2f8;padding:4px;border-radius:10px}
 .docmodes button{flex:1;border:0;background:none;padding:8px}
 .docmodes button[aria-pressed=true]{color:#5032b1;background:white;box-shadow:0 1px 4px #27224819}

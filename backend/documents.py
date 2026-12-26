@@ -105,6 +105,7 @@ class Document:
     group: str
     p1: int
     unreadable: int
+    possible_instructions: bool = False
 
 
 @dataclass(frozen=True)
@@ -198,6 +199,11 @@ def _inferred(pages):
             yield page.number, "未確定文件界線", "unknown", "頁組", ""
 
 
+_CLIENT_TITLE = re.compile(
+    r"\b(?:client[’']?s? instructions?|instructions? (?:from|given by) (?:the )?(?:client|defendant|accused)"
+    r"|instructions? to counsel|letter of instructions)\b|(?:當事人|客戶)(?:的)?指示", re.I)
+
+
 def _classify(header, pages):
     anchors = list(_anchors(header, pages))
     prefix = anchors[0][0]-1 if anchors else len(pages)
@@ -206,8 +212,11 @@ def _classify(header, pages):
     for i, (n, title, kind, basis, group) in enumerate(starts):
         end = starts[i+1][0]-1 if i+1 < len(starts) else len(pages)
         part = pages[n-1:end]
+        # A child heading or two bookmarks on the same page may mask a
+        # sensitive parent. Preserve the original category and flag separately.
+        sensitive = kind == "instructions" or bool(_CLIENT_TITLE.search(title+" / "+group))
         docs.append(Document(f"D{i+1:03d}", title, kind, n, end, basis, group,
-                             sum(p.priority == "P1" for p in part), sum(map(_unreadable, part))))
+                             sum(p.priority == "P1" for p in part), sum(map(_unreadable, part)), sensitive))
     return docs
 
 
@@ -253,6 +262,8 @@ class Catalogue:
         original = restore_transcript(text) if _START in text else text
         header, self.pages = _parse(original)
         self.docs = _classify(header, self.pages)
+        self.instruction_pages = {n for d in self.docs if d.possible_instructions
+                                  for n in range(d.start, d.end + 1)}
         self.total = len(self.pages)
         digest = re.search(r"^原 PDF SHA-256 為 \x60([a-f0-9]{64})\x60。", header, re.M)
         if not digest:

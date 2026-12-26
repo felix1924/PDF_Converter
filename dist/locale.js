@@ -13,7 +13,8 @@ const labels=new Map(Object.entries({
   'Source document':'原卷','Import a PDF to start your conversion.':'選擇原本的 PDF。Folio 會另存新檔，保留原件。',
   'Drop your PDF here':'將 PDF 拖到這裏','or browse a file from your device':'或從電腦選擇檔案',
   'Choose PDF':'選擇 PDF','Text':'文字','Scans':'掃描文件','Charts':'圖表','Photos':'照片',
-  'Choose documents':'選取文件交給 AI','Search a saved handover, select pages or get P1 images.':'已有謄本或交接包？可直接搜尋、選頁或取出原圖。',
+  'Choose documents':'選取文件交給 AI','Search a saved handover, select pages or get P1 images.':'已有謄本或交接包？可直接閱卷、複製引註、整理爭議及比較版本。',
+  'Before sharing':'交付前覆核','Preview text before download':'預覽今次下載的文字','Close preview':'關閉預覽',
   'Open AI transcript or ZIP':'開啟謄本或交接包','Opening locally…':'正在開啟…',
   'Try a sample bundle':'先試用範例','Explore a mixed-language case file.':'用中英文範例熟習操作。','Load sample':'開啟範例',
   'Conversion settings':'處理選項','Processing quality':'辨認方式',
@@ -103,6 +104,7 @@ export function problem(raw){
   if(!zh||!raw)return raw;
   if(/[\u3400-\u9fff]/.test(raw)&&!/[a-z]{4,}/i.test(raw))return raw;
   for(const [pattern,message] of [
+    [/Restart Folio to use the updated document picker/i,'請先關閉舊版 Folio，再雙擊 start_folio_gpu.bat，重新整理網頁後開啟文件冊。'],
     [/Choose one PDF/,'請每次只選一份 PDF。'],
     [/sample could not/,'未能開啟範例，請改選電腦上的 PDF。'],
     [/unlock cancelled/,'已取消開啟這份 PDF。'],
